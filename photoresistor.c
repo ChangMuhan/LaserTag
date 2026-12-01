@@ -15,7 +15,7 @@
 // 注意：这个模块光越强，AO 电压越低，所以「命中」是 ADC 明显下降。
 #define HIT_MARGIN 300   // ADC 读数比环境光基线下降至少 300 时触发命中
 #define NEAR_BAND  150   // 正常环境光允许的波动范围，超出说明被遮住或被打中
-#define RELEASE_SAMPLES 30U  // 连续约 30ms 回到环境光范围后才允许下一次计分
+#define RELEASE_SAMPLES 250U // 回到环境光范围约 250ms，滤掉短暂晃离
 
 static uint32_t baseline   = 0;    // 环境光基线
 static bool     armed      = true; // 是否允许计分（光离开后才重新允许）

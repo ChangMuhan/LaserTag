@@ -10,13 +10,18 @@
 #include "dfplayer.h"
 
 
-/* Original geometric wolf badge, 61 x 61 display region. */
+#define BADGE_X 34
+#define BADGE_Y 70
+#define BADGE_SIZE 61
+
+/* Compose the wolf and arcs before writing the badge's display window. */
 static void DrawHitBadge(uint32_t stage)
 {
+    static uint16_t pixels[BADGE_SIZE * BADGE_SIZE];
     static const uint16_t colors[] = {
         0x0000, 0x73AE, 0x2108, 0x8410, 0xBDF7, 0xD39F, 0x39E7
     };
-    int x, y, dx, dy, radius, side, shade, previous, start;
+    int x, y, dx, dy, radius, side, shade;
 
     /* Arc directions, clockwise from the top, in fixed-point units. */
     static const int directions[6][6][2] = {
@@ -30,60 +35,45 @@ static void DrawHitBadge(uint32_t stage)
     int arc, dot;
 
     for (y = -30; y <= 30; ++y) {
-        previous = 0;
-        start = -30;
-        for (x = -30; x <= 31; ++x) {
+        for (x = -30; x <= 30; ++x) {
             radius = x*x + y*y;
-            shade = 0;
-            if (x <= 30 && radius >= 676 && radius <= 900) {
+            int index = (y + 30) * BADGE_SIZE + x + 30;
+            pixels[index] = ST7735_BLACK;
+            if (radius >= 676 && radius <= 900) {
                 for (arc = 0; arc < (int)stage; ++arc) {
                     dot = x*directions[stage-1][arc][0] +
                           y*directions[stage-1][arc][1];
                     if (dot > 0 && dot*dot >= radius*9200) {
-                        shade = 1;
+                        pixels[index] = 0xB35F;
                         break;
                     }
                 }
-            }
-            if (shade != previous) {
-                if (previous)
-                    ST7735_FillRect(64 + start, 100 + y, x - start, 1, 0xB35F);
-                previous = shade;
-                start = x;
             }
         }
     }
 
     for (y = 0; y < 48; ++y) {
-        previous = 0;
-        start = 0;
-        for (x = 0; x <= 48; ++x) {
+        for (x = 0; x < 48; ++x) {
             shade = 0;
-            if (x < 48) {
-                dx = x - 24;
-                dy = y - 24;
-                radius = dx * dx + dy * dy;
-                side = dx < 0 ? -dx : dx;
-                if (radius <= 484) shade = radius >= 400 ? 1 : 2;
-                if (y >= 9 && y < 20 && side >= 8 + (20-y)/3 &&
-                    side <= 16 - (20-y)/4) shade = 3;
-                if (y >= 18 && y <= 29 && side <= 16-(23-y>0 ? (23-y)/2 : 0))
-                    shade = dx < 0 ? 4 : 3;
-                if (y > 29 && y <= 39 && side <= 40-y)
-                    shade = side <= 4 ? 4 : 3;
-                if (y >= 23 && y <= 26 && side >= 5 && side <= 12 &&
-                    y-23 <= (13-side)/2) shade = 5;
-                if (y >= 29 && y <= 31 && side <= 3) shade = 6;
-            }
-            if (shade != previous || x == 48) {
-                if (previous)
-                    ST7735_FillRect(40 + start, 76 + y, x - start, 1,
-                                    colors[previous]);
-                previous = shade;
-                start = x;
-            }
+            dx = x - 24;
+            dy = y - 24;
+            radius = dx * dx + dy * dy;
+            side = dx < 0 ? -dx : dx;
+            if (radius <= 484) shade = radius >= 400 ? 1 : 2;
+            if (y >= 9 && y < 20 && side >= 8 + (20-y)/3 &&
+                side <= 16 - (20-y)/4) shade = 3;
+            if (y >= 18 && y <= 29 && side <= 16-(23-y>0 ? (23-y)/2 : 0))
+                shade = dx < 0 ? 4 : 3;
+            if (y > 29 && y <= 39 && side <= 40-y)
+                shade = side <= 4 ? 4 : 3;
+            if (y >= 23 && y <= 26 && side >= 5 && side <= 12 &&
+                y-23 <= (13-side)/2) shade = 5;
+            if (y >= 29 && y <= 31 && side <= 3) shade = 6;
+            if (shade)
+                pixels[(y + 6) * BADGE_SIZE + x + 6] = colors[shade];
         }
     }
+    ST7735_DrawBitmap(BADGE_X, BADGE_Y, BADGE_SIZE, BADGE_SIZE, pixels);
 }
 
 static void DrawScore(uint32_t score, uint16_t color)
@@ -119,6 +109,8 @@ int main(void)
 {
     uint32_t score = 0;
     uint32_t track = 0;
+    uint32_t feedbackTicks = 0;
+    uint32_t badgeTicks = 0;
 
     // 40MHz 系统时钟（TM4C123G 用 16MHz 晶振 + PLL）
     SysCtlClockSet(SYSCTL_SYSDIV_5 | SYSCTL_USE_PLL |
@@ -163,15 +155,20 @@ int main(void)
 
             // 命中反馈：按循环播不同音效 + 蓝灯闪 + 分数短暂变红
             DrawHitBadge(track);
+            badgeTicks = 1000U;                                   // 狼头在最后一次命中后约 1 秒消失
             DFPlayer_PlayTrack(track);                              // 播放对应音效
             GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, GPIO_PIN_2);  // 蓝灯亮
             DrawScore(score, ST7735_RED);  // 分数变红
-            SysCtlDelay(SysCtlClockGet() / 15);                      // ~200ms
-            ST7735_FillRect(34, 70, 61, 61, ST7735_BLACK);
-            GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, 0);            // 蓝灯灭
-            DrawScore(score, ST7735_WHITE);  // 变回白色
+            feedbackTicks = 200U;                                  // 红色分数和蓝灯保持约 200ms
         }
 
         SysCtlDelay(SysCtlClockGet() / 3000);   // ~1ms，控制主循环速度
+        if (feedbackTicks != 0U && --feedbackTicks == 0U)
+        {
+            GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, 0);
+            DrawScore(score, ST7735_WHITE);
+        }
+        if (badgeTicks != 0U && --badgeTicks == 0U)
+            ST7735_FillRect(BADGE_X, BADGE_Y, BADGE_SIZE, BADGE_SIZE, ST7735_BLACK);
     }
 }

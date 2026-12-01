@@ -195,6 +195,23 @@ void ST7735_FillRect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t co
     CS_HIGH();
 }
 
+void ST7735_DrawBitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                       const uint16_t *pixels)
+{
+    uint32_t i;
+    uint32_t count = (uint32_t)w * h;
+
+    set_addr_window(x, y, x + w - 1, y + h - 1);
+    DC_HIGH();
+    CS_LOW();
+    for (i = 0; i < count; ++i)
+    {
+        ssi_send((uint8_t)(pixels[i] >> 8));
+        ssi_send((uint8_t)pixels[i]);
+    }
+    CS_HIGH();
+}
+
 void ST7735_FillScreen(uint16_t color)
 {
     ST7735_FillRect(0, 0, TFT_WIDTH, TFT_HEIGHT, color);
