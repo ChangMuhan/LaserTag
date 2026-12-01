@@ -30,7 +30,7 @@
 #define DEBOUNCE_MS      25U
 
 /* DFPlayer volume: 0..30 */
-#define DFPLAYER_VOLUME  5U
+#define DFPLAYER_VOLUME  25U
 
 typedef struct {
     bool stable;
