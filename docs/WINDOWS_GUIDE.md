@@ -1,3 +1,5 @@
+> 历史文档：当前双端版本请以 [README](../README.md) 和 [双端协议](DUAL_END_INTEGRATION.md) 为准；下文的引脚、协议和操作流程可能不适用。
+
 # Windows 开发指南
 
 由于你提到需要在 Windows 上进行测试和开发,这里提供完整的跨平台开发说明。

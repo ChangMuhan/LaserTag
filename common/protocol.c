@@ -153,6 +153,18 @@ int protocol_parse_message(const uint8_t *data, uint8_t len, void *msg_out) {
 
     // 根据类型复制数据
     switch (type) {
+        case MSG_CONFIG:
+            if (len == sizeof(msg_config_t)) {
+                memcpy(msg_out, data, len);
+                return MSG_CONFIG;
+            }
+            break;
+        case MSG_SHOT:
+            if (len == sizeof(msg_shot_t)) {
+                memcpy(msg_out, data, len);
+                return MSG_SHOT;
+            }
+            break;
         case MSG_ARM:
             if (len == sizeof(msg_arm_t)) {
                 memcpy(msg_out, data, sizeof(msg_arm_t));

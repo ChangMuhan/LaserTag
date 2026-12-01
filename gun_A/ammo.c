@@ -27,3 +27,5 @@ uint8_t Ammo_Remaining(void)
 {
     return s_ammo;
 }
+
+void Ammo_Set(uint8_t amount) { s_ammo = amount; }

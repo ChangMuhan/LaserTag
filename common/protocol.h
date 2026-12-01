@@ -19,7 +19,9 @@ typedef enum {
     MSG_STATE,          // 任一端: 状态同步
     MSG_HEARTBEAT,      // 心跳保活
     MSG_ACK,            // 确认应答
-    MSG_STOP            // 靶端结束本局，编号7
+    MSG_STOP,           // 靶端结束本局，编号7
+    MSG_CONFIG,         // 新局参数，编号8
+    MSG_SHOT            // 已执行射击，编号9
 } msg_type_t;
 
 /* ===== 消息结构 ===== */
@@ -89,6 +91,15 @@ typedef struct {
     uint16_t session_id;
     uint8_t reason;
 } msg_stop_t;
+
+typedef struct {
+    msg_header_t header;
+    uint16_t session_id;
+    uint8_t ammo;
+    uint16_t seconds;
+} msg_config_t;
+
+typedef msg_arm_t msg_shot_t;
 
 #pragma pack(pop)
 

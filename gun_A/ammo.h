@@ -7,6 +7,7 @@
 
 #define INITIAL_AMMO 10U
 
+void Ammo_Set(uint8_t amount);
 void Ammo_Init(void);
 void Ammo_Reload(void);
 bool Ammo_Fire(void);

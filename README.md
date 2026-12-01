@@ -1,409 +1,118 @@
-# 枪端 Wi-Fi 集成更新
+# LaserTag：枪靶 Wi-Fi 联调版
 
-当前分支已引入 changmuhan-work 的枪端代码，并增加 ESP-01S 通信。
+本分支 `panjiaying-work` 将枪端与靶端适配为一套双板游戏。枪端参考 `changmuhan-work`（截至 `cceed5a`），靶端导入 `dengyingying-work` 的 `d815f2c`，保留光敏检测、ST7735 屏幕、命中图案和 DFPlayer 音效。
 
-**优先阅读 [枪端 Wi-Fi 接线、协议、CCS 与验收说明](docs/GUN_WIFI_INTEGRATION.md)。**
-新工程使用 PB0/PB1 的 UART1；下方旧文档中的 PD6/PD7、PD2 复位方案不适用于此枪工程。
-本次验证为主机模拟测试，尚未在 Windows CCS 完整编译及实机烧录。
+**目前完成软件集成和电脑模拟测试，尚未完成 Windows CCS 编译、烧录与真实无线/光路验收。** 枪端原代码没有明确的激光 GPIO 驱动，接入位置见下文；不能把软件测试通过等同于实物已经能打靶。
 
----
+## 当前功能
 
-# LaserTag - 激光打靶系统
+- 靶端三个按钮选择难度、确认开局；屏幕显示难度、倒计时、余弹、分数、命中率和结束原因。
+- 枪端收到开局参数后装弹；按扳机先请求靶端准备，收到 READY 才执行一次射击反馈，再发送 SHOT。
+- 靶端依据真实光敏事件判命中，不会把收到 SHOT 直接当作命中。按局号和射击编号去重，重传不会重复计分。
+- 达到命中目标、子弹耗尽、倒计时结束或通信异常时停止本局；下一局重新确认开始。
+- 保留枪端震动、枪声音效、弹量显示；靶端命中变红、PF2 LED、六段轮换音效和图案。原 200 ms 命中反馈改为计时关闭，期间继续处理通信。
 
-**嵌入式课程项目** | TM4C123GH6PM LaunchPad | 双端通信与显示系统
+| 难度 | 时长 | 子弹 | 命中目标 |
+|---|---:|---:|---:|
+| EASY | 60 秒 | 20 | 6 |
+| NORMAL | 45 秒 | 12 | 6 |
+| HARD | 30 秒 | 8 | 6 |
 
----
+**靶端同学当前硬件代码只有一路光敏输入。** 此版实现单感应点累计命中 6 次通关，不是六块独立靶灯依次熄灭。若改成多靶灭灯，需要提供各路传感器、LED 接线再扩展。目标次数在 `target_B/target_net.h` 的 `TARGET_HIT_GOAL` 修改，难度参数在 `target_B/target_net.c` 修改。
 
-## 📋 项目概述
+## Wi-Fi：不用 iPhone 热点
 
-这是一个基于TI TM4C123GH6PM的双人激光打靶游戏系统,包含:
-- **枪端(Gun A)**: 激光发射、弹量管理、扳机检测、音效反馈
-- **靶端(Target B)**: 光敏检测、计分管理、命中提示
-- **双端通信**: ESP-01S Wi-Fi无线通信,实时状态同步
-- **显示系统**: ST7735彩屏显示弹量和分数
-
-## 🎯 功能特性
-
-### 枪端
-- ✅ 扳机检测与消抖
-- ✅ 激光发射控制
-- ✅ 弹量管理 (初始10发)
-- ✅ 枪声音效播放
-- ✅ 弹量实时显示
-- ⏳ 震动反馈(可选)
-
-### 靶端
-- ✅ 光敏传感器检测
-- ✅ 命中去重机制
-- ✅ 分数累计
-- ✅ 命中音效提示
-- ✅ 分数实时显示
-
-### 通信系统
-- ✅ Wi-Fi双端通信 (靶端AP, 枪端STA)
-- ✅ 自定义二进制协议
-- ✅ 校验和验证
-- ✅ 超时重试机制
-- ✅ 连接状态监控
-
-### 显示系统
-- ✅ ST7735 128x160彩屏
-- ✅ 枪端弹量条显示
-- ✅ 靶端分数大字显示
-- ✅ 连接状态指示
-- ✅ 射击结果反馈
-
-## 🏗️ 项目结构
-
-```
-LaserTag/
-│
-├── common/                    # 双端共用模块
-│   ├── board_pins.h           # 引脚分配
-│   ├── game_config.h          # 游戏参数配置
-│   ├── protocol.h/c           # 通信协议
-│   ├── esp_at.h/c             # ESP-01S Wi-Fi驱动
-│   ├── lcd.h/c                # ST7735显示驱动
-│   ├── button.h/c             # 按键与消抖
-│   ├── timer.h/c              # 定时器管理
-│   └── dfplayer.h/c           # DFPlayer音频播放
-│
-├── gun_A/                     # 枪端业务代码 (负责人: A)
-│   ├── main.c                 # 枪端主程序
-│   ├── gun_app.h/c            # 枪端状态机
-│   ├── ammo.h/c               # 弹量管理
-│   ├── vibration.h/c          # 震动马达(可选)
-│   └── gun_ui.h/c             # 枪端界面逻辑
-│
-├── target_B/                  # 靶端业务代码 (负责人: B)
-│   ├── main.c                 # 靶端主程序
-│   ├── target_app.h/c         # 靶端状态机
-│   ├── hit_detect.h/c         # ADC光敏检测
-│   ├── score.h/c              # 计分管理
-│   └── target_ui.h/c          # 靶端界面逻辑
-│
-├── docs/                      # 文档
-│   ├── INTERFACE.md           # 接口文档
-│   ├── PROTOCOL.md            # 通信协议详解
-│   ├── wiring_gun.png         # 枪端接线图
-│   └── wiring_target.png      # 靶端接线图
-│
-└── README.md                  # 本文件
+```text
+枪端 TM4C ─ UART1 ─ ESP-01S（STA / TCP Client）
+                          │
+                    LaserTag_AP
+                          │
+靶端 TM4C ─ UART3 ─ ESP-01S（SoftAP / TCP Server）
+   ├─ ST7735 游戏显示
+   ├─ 三个按钮
+   └─ 光敏传感器 / LED / DFPlayer
 ```
 
-## 🔌 硬件清单
+配置在 `gun_A/wifi/wifi_config.h`，两端共同使用：
 
-### 开发板与核心模块
-- [x] TM4C123GH6PM LaunchPad × 2
-- [x] ESP-01S Wi-Fi模块 × 2
-- [x] ST7735 LCD (128x160) × 2
+| 参数 | 默认值 |
+|---|---|
+| 热点名称 | `LaserTag_AP` |
+| 演示密码 | `12345678` |
+| 靶端 IP / TCP 端口 | `192.168.4.1:8080` |
+| ESP AT 串口 | 115200，8N1 |
 
-### 枪端器件
-- [x] 激光二极管模块 (红光650nm)
-- [x] 按键开关 (扳机)
-- [x] DFPlayer Mini音频模块
-- [x] 扬声器 8Ω 0.5W
-- [ ] 震动马达 (可选)
-- [x] 4节AA电池盒
+靶端自动创建热点并设定 AP IP，枪端自动连接，不依赖手机或互联网。这里没有保存你的 iPhone 名称或密码。若以后改用 iPhone，需要同时修改两端为 STA，并处理靶端在手机网络中的地址，不能只替换 SSID。
 
-### 靶端器件
-- [x] 光敏电阻/光敏二极管
-- [x] DFPlayer Mini音频模块
-- [x] 扬声器 8Ω 0.5W
-- [x] 4节AA电池盒
+本次把 C 的游戏管理、通信和显示集成在靶板上，使用已有靶端屏幕；不是第三块独立控制板。支持一枪一靶。ESP 必须运行兼容本代码命令的 AT 固件；裸 ESP 应用固件不能直接使用。
 
-### 辅助器件
-- [x] 降压模块 (5V/3.3V)
-- [x] 杜邦线若干
-- [x] 面包板/洞洞板
+## 接线
 
-## 📌 引脚分配
+两端分别使用一块 TM4C123GH6PM 和一块 ESP-01S。下表 RX/TX 均从 TM4C 角度命名，交叉连接。
 
-### 枪端 (Gun A)
-| 功能 | 引脚 | 备注 |
-|-----|------|------|
-| 激光发射 | PF1 | GPIO输出 |
-| 扳机按键 | PF4 | 内部上拉 |
-| 震动马达 | PF3 | PWM(可选) |
-| LCD_SCK | PA2 | SSI0 |
-| LCD_MOSI | PA5 | SSI0 |
-| LCD_DC | PA6 | GPIO |
-| LCD_CS | PA3 | GPIO |
-| LCD_RST | PA7 | GPIO |
-| ESP_TX | PD7 | UART2 |
-| ESP_RX | PD6 | UART2 |
-| AUDIO_TX | PB1 | UART1 |
-| AUDIO_RX | PB0 | UART1 |
+| 模块 | 枪端 | 靶端 |
+|---|---|---|
+| ESP TX → MCU RX | PB0 / UART1 RX | PC6 / UART3 RX |
+| MCU TX → ESP RX | PB1 / UART1 TX | PC7 / UART3 TX |
+| 屏幕 SCK / MOSI | PA2 / PA5 | PA2 / PA5 |
+| 屏幕 CS / DC / RESET | PA3 / PA6 / PA7 | PB1 / PB2 / PB3 |
+| DFPlayer | PE5 / UART5 TX | PD6 RX、PD7 TX / UART2 |
+| 扳机 | PD0，外部下拉，按下高电平 | — |
+| 换弹键 | PD1，按下低电平；联网局中禁用手动补弹 | — |
+| 震动驱动 | PD2，经外部驱动电路 | — |
+| 光敏 AO | — | PB4 / AIN10 |
+| 命中 LED | — | PF2 |
+| 上一难度 / 下一难度 / 确认 | — | PC4 / PC5 / PE0 |
+| 调试串口 | — | PA0 / PA1，UART0 |
 
-### 靶端 (Target B)
-| 功能 | 引脚 | 备注 |
-|-----|------|------|
-| 光敏传感器 | PE3 | ADC0/AIN0 |
-| LCD_SCK | PA2 | SSI0 |
-| LCD_MOSI | PA5 | SSI0 |
-| LCD_DC | PA6 | GPIO |
-| LCD_CS | PA3 | GPIO |
-| LCD_RST | PA7 | GPIO |
-| ESP_TX | PD7 | UART2 |
-| ESP_RX | PD6 | UART2 |
-| AUDIO_TX | PB1 | UART1 |
-| AUDIO_RX | PB0 | UART1 |
+三个靶端按钮各接对应 GPIO 和 GND，程序启用内部上拉与 25 ms 消抖。ESP 使用稳定 3.3 V 电源、3.3 V 串口和共地，EN/CH_PD、RST 保持高电平；正常启动 GPIO0、GPIO2 保持高电平，具体上拉以模块/转接板为准。不要把 ESP 电源或信号直接接 5 V。电机、扬声器不能直接由 GPIO 驱动。
 
-详细接线图见 `docs/wiring_*.png`
+靶端 Wi-Fi 特意使用 UART3：PB1 已被屏幕占用，PD6/PD7 已被 DFPlayer 占用。不要照旧版文档把靶端 ESP 接到 UART2。
 
-## 🚀 快速开始
+## Windows CCS 开发与烧录
 
-### 1. 环境准备
+Mac 可以编辑、运行主机测试、提交和推送；Windows 拉取同一分支后用 CCS 编译/烧录，不需要重新复制代码。
 
-**所需工具**:
-- Code Composer Studio (CCS) 或 Keil MDK
-- TivaWare库 (官方SDK)
-- LM Flash Programmer (烧录工具)
-
-**克隆仓库**:
-```bash
-git clone https://github.com/ChangMuhan/LaserTag.git
+```sh
+git clone --branch panjiaying-work https://github.com/ChangMuhan/LaserTag.git
 cd LaserTag
 ```
 
-### 2. 编译与烧录
+已有克隆先保存本机改动，再 `git switch panjiaying-work`、`git pull --ff-only`。
 
-#### 使用Code Composer Studio
-```bash
-# 1. 导入项目
-File → Import → CCS Projects → Select LaserTag/gun_A
+1. 安装 CCS 的 TM4C 支持、TI ARM 编译器和 TivaWare。工程元数据为 CCS 12.8、TI ARM 20.2.7.LTS、TM4C123GH6PM；若使用其他版本，在本机确认工具链兼容性。
+2. 在 CCS 中定义构建变量 `TIVAWARE_ROOT`，指向含 `inc/`、`driverlib/` 的 TivaWare 根目录。Debug、Release 都需要生效；库搜索路径使用 `${TIVAWARE_ROOT}/driverlib/ccs/Debug`，确认其中有 `driverlib.lib`。
+3. 通过 **Project → Import CCS Projects** 分别导入仓库根目录的 `LaserTag`（枪）和 `target_B` 的 `LaserTag_Target`（靶）。如扫描未显示嵌套靶项目，单独选 `target_B` 导入。
+4. **原地导入，勿勾选 Copy projects into workspace**。靶工程通过 `../gun_A/wifi/` 和 `../common/` 复用通信源码，不能只复制 `target_B` 文件夹。枪工程已排除靶目录及旧驱动，避免重复 main。
+5. 分别 Clean / Build，检查两个工程的目标芯片、错误和链接内存占用。栈配置与启动栈顶均为 2048 字节。
+6. 先只接一块板烧录，明确区分枪和靶；然后按接线表连接模块，进行下节实机验收。
 
-# 2. 编译
-Project → Build Project
+需要上传 GitHub：源码/头文件、`.project` / `.cproject` / `.ccsproject`、启动文件、链接脚本、测试和文档。不要上传 Debug/Release、`.out` / `.obj` / `.map`、CCS workspace 本机状态、个人热点密码。`.gitignore` 已覆盖这些构建和本机文件。
 
-# 3. 烧录
-Run → Debug (自动下载)
+## 实机联调顺序
+
+1. 确认两块 ESP 的 AT 固件、115200 波特率和供电。先给靶端上电，再给枪端上电，等待连接。枪端连接后显示 `WAIT NEW GAME`。
+2. 光敏在正常环境光下启动校准；不要在校准时照着传感器。当前检测逻辑按强光时 ADC 下降处理，阈值默认 300，需要实物调试。
+3. 靶端选择 EASY 并按确认，枪端应装 20 发、靶端开始 60 秒倒计时；未连通时确认不会开始。
+4. 枪端真实激光输出必须放在 `gun_A/gun_app.c` 的 `GunNet_TakeFire() && Ammo_Fire()` 分支内，与扣弹和声音一同触发。现有分支只做震动、音效和显示；需枪端同学按实际驱动电路补上激光脉冲，禁止绕过 READY 直接发射。
+5. 分别测试命中、未命中、长时间持续照射、快速按扳机。每发最多计一次；命中率按有效 SHOT 数计算，未射击显示 `--`。
+6. 测试 6 次命中通关、最后一发命中、子弹耗尽、倒计时结束、断开 ESP，再确认新局。结束后枪端应拒绝继续射击，靶端不再接受命中。
+7. 确认音效和图案显示期间 Wi-Fi 仍正常；实测光路延迟、串口缓冲、按钮接触及电源稳定性。
+
+结束码：`END 1` 达标，`END 2` 弹尽，`END 3` 时间到，`END 4` 通信/握手异常。异常不自动继续原局，恢复连接后确认新局。局号目前在 RAM 中；单独重启靶板可能与枪端保留的局号冲突，联调时应同时重启两板。AT 发送状态异常后若自动重连仍失败，重启对应 ESP；此版未接硬件复位控制线。
+
+## 电脑端测试与协议
+
+```sh
+python3 tests/run_tests.py
+# macOS / Linux，可选内存和未定义行为检查：
+SANITIZE=1 python3 tests/run_tests.py
 ```
 
-#### 使用Makefile (推荐)
-```bash
-# 编译枪端
-cd gun_A
-make clean && make
+需要 Python 3 和支持 C99 的 clang/gcc（`CC` 可指定编译器）；Windows 可使用 Python + clang，命令为 `python tests/run_tests.py`。这套测试不使用 CCS，也不产生可烧录固件。
 
-# 编译靶端
-cd ../target_B
-make clean && make
+已通过：枪靶成对状态机、三档参数、命中/未命中、最后一发命中、去重与 READY/RESULT 丢失重传、时间到、断线，以及两种 AT 角色的二进制 `+IPD` 分片和发送应答解析；同时通过 ASan/UBSan。真实 ESP 固件、CCS 编译和硬件效果仍待上述实机验证。
 
-# 烧录
-make flash
-```
-
-### 3. 启动顺序
-
-1. **靶端先上电** - 建立Wi-Fi热点
-2. **等待5秒** - 确保AP稳定
-3. **枪端上电** - 自动连接靶端
-4. **观察屏幕** - 两端显示"CONN"即连接成功
-
-### 4. 游戏流程
-
-```
-1. 初始状态: 枪端10发弹药, 靶端0分
-2. 瞄准靶子,扣下扳机
-3. 激光发射,枪声响起,弹量-1
-4. 命中: 靶端+1分,播放命中音,枪端显示"HIT!"
-5. 未命中: 靶端无反应,枪端显示"MISS"
-6. 弹药耗尽: 枪端提示"NO AMMO",需按换弹键
-7. 新局: 按RESET键重置,弹药和分数归零
-```
-
-## 📡 通信协议
-
-### 网络配置
-```
-SSID:       LaserTag_AP
-密码:       12345678
-靶端IP:     192.168.4.1:8080 (AP模式)
-枪端IP:     自动分配 (STA模式)
-```
-
-### 消息类型
-| 消息 | 方向 | 描述 |
-|-----|------|------|
-| ARM | 枪→靶 | 射击准备,包含局号和射击编号 |
-| READY | 靶→枪 | 靶端准备就绪,可以发射 |
-| RESULT | 靶→枪 | 射击结果(命中/未命中/分数) |
-| RESET | 双向 | 新局重置 |
-| STATE | 双向 | 状态同步(重连后) |
-
-### 时序示例
-```
-枪端                    靶端
- │                       │
- ├──ARM(sid=1,shot=1)──►│ 打开检测窗口
- │                       │
- │◄─READY(sid=1,shot=1)─┤
- │                       │
- ├──发射激光──┐         │
- ├──播枪声────┤         │ 检测命中
- ├──扣弹量────┘         │ 更新分数
- │                       │
- │◄─RESULT(hit=1,sc=1)──┤
- │                       │
- └──显示"HIT!"          │
-```
-
-完整协议说明见 `docs/PROTOCOL.md`
-
-## 🧪 测试与调试
-
-### 单端测试 (无通信)
-
-#### 枪端
-```c
-// 测试激光和弹量
-void test_gun_standalone() {
-    while (1) {
-        if (button_pressed()) {
-            laser_on();
-            delay_ms(100);
-            laser_off();
-            ammo_decrement();
-            lcd_update_ammo();
-        }
-    }
-}
-```
-
-#### 靶端
-```c
-// 测试检测和计分
-void test_target_standalone() {
-    while (1) {
-        if (light_detected()) {
-            score_increment();
-            lcd_update_score();
-            play_hit_sound();
-        }
-    }
-}
-```
-
-### 通信测试
-
-使用串口日志监控:
-```bash
-# 枪端
-[INIT] System initialized
-[WIFI] Connecting to LaserTag_AP...
-[WIFI] Connected, IP: 192.168.4.2
-[FIRE] Trigger pressed, sending ARM
-[RECV] Got READY, firing laser
-[RECV] Got RESULT: HIT, score=1
-
-# 靶端
-[INIT] System initialized
-[WIFI] AP started: LaserTag_AP
-[RECV] Got ARM sid=1 shot=1
-[SEND] Sending READY
-[HIT] Detected, score: 0 → 1
-[SEND] Sending RESULT
-```
-
-## 🐛 常见问题
-
-### 枪端连不上Wi-Fi
-- ✅ 确保靶端先启动
-- ✅ 检查SSID/密码配置
-- ✅ 用手机搜索"LaserTag_AP"验证
-
-### 发射无反应
-- ✅ 检查弹量是否耗尽
-- ✅ 检查是否已连接靶端
-- ✅ 查看串口日志确认消息收发
-
-### 靶端不计分
-- ✅ 检查光敏传感器阈值
-- ✅ 用手电筒测试检测功能
-- ✅ 检查ARM消息是否收到
-
-### 屏幕显示异常
-- ✅ 检查SPI接线
-- ✅ 降低SSI时钟频率
-- ✅ 检查电源电压是否稳定
-
-## 📚 开发指南
-
-### 模块分工
-
-| 模块 | 负责人 | 文件 | 状态 |
-|-----|--------|------|------|
-| 枪端业务 | A | `gun_A/*` | 进行中 |
-| 靶端业务 | B | `target_B/*` | 进行中 |
-| 通信显示 | C | `common/*` | ✅ 已完成 |
-
-### 集成步骤
-
-#### A (枪端负责人)
-1. 实现 `gun_app.c` 状态机
-2. 实现 `ammo.c` 弹量管理
-3. 调用 `esp_send_data()` 发送ARM
-4. 处理 `on_data_received()` 回调
-5. 调用 `lcd_gun_*()` 更新显示
-
-#### B (靶端负责人)
-1. 实现 `hit_detect.c` ADC采样
-2. 实现 `score.c` 计分逻辑
-3. 处理 `on_data_received()` 回调
-4. 调用 `esp_send_data()` 发送READY/RESULT
-5. 调用 `lcd_target_*()` 更新显示
-
-#### C (通信显示负责人)
-- ✅ 提供 `common/` 下所有模块
-- ✅ 编写接口文档
-- ✅ 提供测试程序
-- ⏳ 协助A/B集成调试
-
-详细接口说明见 `docs/INTERFACE.md`
-
-## 📊 性能指标
-
-| 指标 | 数值 | 备注 |
-|-----|------|------|
-| 通信延迟 | <100ms | ARM→READY往返 |
-| 检测响应 | <50ms | 激光脉冲→命中判定 |
-| 屏幕刷新 | 10Hz | 足够流畅 |
-| 最大射程 | ~5m | 取决于激光功率 |
-| 电池续航 | 2-3小时 | 4节AA电池 |
-| 准确率 | >95% | 固定距离和光照 |
-
-## 🛠️ 进阶功能 (可选)
-
-- [ ] 多靶点检测 (多个光敏传感器)
-- [ ] 环数识别 (不同区域不同分值)
-- [ ] 震动反馈
-- [ ] 语音提示
-- [ ] 低电量警告
-- [ ] 历史记录保存
-- [ ] 蓝牙通信替代Wi-Fi
-- [ ] OLED屏幕替代TFT
-
-## 🤝 贡献者
-
-- **A** - 枪端负责人
-- **B** - 靶端负责人
-- **C** - 通信显示负责人
-
-## 📄 许可证
-
-本项目仅用于课程学习,未经授权请勿用于商业用途。
-
-## 🔗 参考资料
-
-- [TM4C123GH6PM数据手册](https://www.ti.com/product/TM4C123GH6PM)
-- [TivaWare SDK](https://www.ti.com/tool/SW-TM4C)
-- [ST7735驱动库](https://github.com/adafruit/Adafruit-ST7735-Library)
-- [ESP-01S AT指令集](https://www.espressif.com/sites/default/files/documentation/4a-esp8266_at_instruction_set_cn.pdf)
-- [DFPlayer Mini手册](https://wiki.dfrobot.com/DFPlayer_Mini_SKU_DFR0299)
-
----
-
-**最后更新**: 2026-11-22
-**项目状态**: 开发中 (通信显示模块已完成)
-**GitHub**: https://github.com/ChangMuhan/LaserTag
+- [双端协议与时序](docs/DUAL_END_INTEGRATION.md)
+- `tests/wifi_target_sim.py`：可选电脑假靶，收到 SHOT 后模拟命中，仅用于调试枪端；需要另行配置电脑所在网络及 IP，不代表真实光敏结果，也不是默认拓扑。
+- `common/` 中部分旧驱动和其他历史文档保留供参考，实际构建入口与接线以本 README 和双端协议文档为准。
