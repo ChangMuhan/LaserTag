@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <stdbool.h>
+#include "inc/hw_gpio.h"
 #include "inc/hw_memmap.h"
 #include "inc/hw_types.h"
 #include "driverlib/sysctl.h"
@@ -14,6 +15,14 @@ void DFPlayer_Init(void)
 {
     SysCtlPeripheralEnable(SYSCTL_PERIPH_UART2);
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOD);
+    while (!SysCtlPeripheralReady(SYSCTL_PERIPH_UART2) ||
+           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOD)) {}
+
+    // PD7 受 NMI 提交保护，解锁后才可配置为 UART2 TX。
+    HWREG(GPIO_PORTD_BASE + GPIO_O_LOCK) = GPIO_LOCK_KEY;
+    HWREG(GPIO_PORTD_BASE + GPIO_O_CR) |= GPIO_PIN_7;
+    HWREG(GPIO_PORTD_BASE + GPIO_O_LOCK) = 0;
+
     GPIOPinConfigure(GPIO_PD6_U2RX);
     GPIOPinConfigure(GPIO_PD7_U2TX);
     GPIOPinTypeUART(GPIO_PORTD_BASE, GPIO_PIN_6 | GPIO_PIN_7);
@@ -53,7 +62,8 @@ static void send_cmd(uint8_t cmd, uint8_t param_hi, uint8_t param_lo)
 
 void DFPlayer_PlayTrack(uint16_t n)
 {
-    send_cmd(0x03, (uint8_t)(n >> 8), (uint8_t)(n & 0xFF));
+    /* Address /MP3/0001.mp3 through /MP3/0006.mp3 by number. */
+    send_cmd(0x12, (uint8_t)(n >> 8), (uint8_t)(n & 0xFF));
 }
 
 void DFPlayer_SetVolume(uint8_t vol)

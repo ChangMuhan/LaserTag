@@ -9,7 +9,7 @@
 //       DFPlayer SPK_1/SPK_2 → 喇叭（自带功放，无需 PAM8403）
 
 void DFPlayer_Init(void);              // 初始化 UART2（9600 波特率）
-void DFPlayer_PlayTrack(uint16_t n);   // 播放第 n 首（对应 SD 卡 000n.mp3）
+void DFPlayer_PlayTrack(uint16_t n);   // 播放第 n 首（对应 SD 卡 /MP3/000n.mp3）
 void DFPlayer_SetVolume(uint8_t vol);  // 设置音量 0~30
 
 #endif
