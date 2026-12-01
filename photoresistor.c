@@ -15,10 +15,12 @@
 // 注意：这个模块光越强，AO 电压越低，所以「命中」是 ADC 明显下降。
 #define HIT_MARGIN 300   // ADC 读数比环境光基线下降至少 300 时触发命中
 #define NEAR_BAND  150   // 正常环境光允许的波动范围，超出说明被遮住或被打中
+#define RELEASE_SAMPLES 30U  // 连续约 30ms 回到环境光范围后才允许下一次计分
 
 static uint32_t baseline   = 0;    // 环境光基线
 static bool     armed      = true; // 是否允许计分（光离开后才重新允许）
 static uint32_t upd_count  = 0;    // 基线更新计数器
+static uint32_t release_count = 0;
 
 // 读一次 ADC（序列 3，处理器触发）
 static uint32_t adc_read(void)
@@ -73,35 +75,43 @@ void Photoresistor_SetMargin(uint32_t margin)
 // 边沿触发命中判断：
 //   - 读数明显低于基线（更亮）→ 命中一次
 //   - 光持续亮着 → 不再计
-//   - 读数回到基线附近 → 重新武装，并缓慢更新基线
+//   - 连续多次读数回到基线附近 → 重新允许计分
 bool Photoresistor_IsHit(void)
 {
     uint32_t now = adc_read();
     bool bright = (now < baseline && baseline - now >= HIT_MARGIN);
 
-    if (bright && armed)
+    if (!armed)
+    {
+        uint32_t difference = now < baseline ? baseline - now : now - baseline;
+
+        if (difference > NEAR_BAND)
+            release_count = 0;
+        else if (++release_count >= RELEASE_SAMPLES)
+            armed = true;
+
+        return false;
+    }
+
+    if (bright)
     {
         armed = false;
+        release_count = 0;
+        upd_count = 0;
         return true;
     }
 
-    if (!bright)
+    // 遮挡时读数远高于基线，不更新基线，以免移开遮挡时误触发。
+    if (now < baseline + NEAR_BAND)
     {
-        armed = true;
-        // 关键：只在「读数接近基线」（正常环境光）时才缓慢更新基线。
-        // 手遮住会让读数远高于基线，此时不更新，避免基线被拉高，
-        // 否则手挪开时「正常光」会被误判成更亮 → 误触发。
-        if (now < baseline + NEAR_BAND)
+        upd_count++;
+        if (upd_count >= 200)   // 主循环约 1ms，约 200ms 更新一次
         {
-            upd_count++;
-            if (upd_count >= 200)   // 主循环约 1ms，约 200ms 更新一次
-            {
-                upd_count = 0;
-                if (now < baseline)
-                    baseline -= (baseline - now) / 8;
-                else
-                    baseline += (now - baseline) / 8;
-            }
+            upd_count = 0;
+            if (now < baseline)
+                baseline -= (baseline - now) / 8;
+            else
+                baseline += (now - baseline) / 8;
         }
     }
     return false;
