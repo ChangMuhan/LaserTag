@@ -1,7 +1,8 @@
 
 #include <stdint.h>
+#include <string.h>
 
-#include "ST7735.h"
+#include "st7735.h"
 #include "gun_ui.h"
 
 void GunUI_Init(void)
@@ -86,3 +87,13 @@ void GunUI_ShowAmmo(uint8_t remaining)
     }
 }
 
+
+void GunUI_ShowNetwork(const char *status)
+{
+    static char previous[24];
+    if (strcmp(previous, status) == 0) return;
+    strncpy(previous, status, sizeof(previous) - 1);
+    previous[sizeof(previous) - 1] = 0;
+    fillRect(0, 145, 128, 12, ST7735_BLACK);
+    drawString(previous, 3, 146, ST7735_YELLOW, ST7735_BLACK, 1);
+}

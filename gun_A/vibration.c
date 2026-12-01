@@ -61,4 +61,3 @@ void Vibration_Update(uint32_t now_ms)
         Vibration_Stop();
     }
 }
-

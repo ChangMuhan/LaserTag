@@ -27,4 +27,3 @@ uint8_t Ammo_Remaining(void)
 {
     return s_ammo;
 }
-

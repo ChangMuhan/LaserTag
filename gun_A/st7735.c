@@ -35,7 +35,7 @@ extern void delay_ms(uint32_t ms);
 #include "driverlib/ssi.h"
 #include "driverlib/pin_map.h"
 
-#include "ST7735.h"
+#include "st7735.h"
 
 //*****************************************************************************
 //
@@ -734,4 +734,3 @@ void setTextWrap(uint16_t w)
 {
   wrap = w;
 }
-

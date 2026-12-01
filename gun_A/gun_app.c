@@ -12,6 +12,8 @@
 #include "gun_app.h"
 #include "gun_ui.h"
 #include "vibration.h"
+#include "wifi/gun_net.h"
+extern uint32_t Board_Millis(void);
 
 /*
  * Trigger: PD0, external 10k pulldown.
@@ -195,7 +197,8 @@ void GunApp_Init(void)
 
     DFPlayer_Init();
 
-    now = 0U;
+    now = Board_Millis();
+    GunNet_Init(now);
 
     /* Initialize button states */
     s_trigger.stable = s_trigger.raw = TriggerRaw();
@@ -210,6 +213,13 @@ void GunApp_Update(uint32_t now_ms)
 {
     bool reload_pressed;
     bool trigger_pressed;
+
+    GunNet_Poll(now_ms);
+    if (GunNet_TakeReset()) {
+        Ammo_Reload();
+        GunUI_ShowAmmo(Ammo_Remaining());
+    }
+    GunUI_ShowNetwork(GunNet_Status());
 
     /* Stop motor if pulse duration elapsed */
     Vibration_Update(now_ms);
@@ -228,15 +238,16 @@ void GunApp_Update(uint32_t now_ms)
     );
 
     /* Reload ammunition */
-    if (reload_pressed) {
-        Ammo_Reload();
-        GunUI_ShowAmmo(Ammo_Remaining());
+    if (reload_pressed && GunNet_CanReload()) {
+        /* Network rounds reload only on a new target-issued RESET. */
     }
 
-    /* Fire one shot */
-    if (trigger_pressed &&
-        !reload_pressed &&
-        Ammo_Fire()) {
+    if (trigger_pressed && !reload_pressed && Ammo_Remaining() > 0U) {
+        (void)GunNet_RequestShot(now_ms);
+    }
+
+    /* Fire once only after matching READY. */
+    if (GunNet_TakeFire() && Ammo_Fire()) {
 
         /* Start vibration */
         Vibration_Pulse(now_ms);
@@ -248,4 +259,3 @@ void GunApp_Update(uint32_t now_ms)
         GunUI_ShowAmmo(Ammo_Remaining());
     }
 }
-

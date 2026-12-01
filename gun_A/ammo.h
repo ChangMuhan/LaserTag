@@ -13,4 +13,3 @@ bool Ammo_Fire(void);
 uint8_t Ammo_Remaining(void);
 
 #endif
-

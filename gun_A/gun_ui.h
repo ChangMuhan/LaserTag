@@ -7,5 +7,6 @@
 void GunUI_Init(void);
 void GunUI_ShowAmmo(uint8_t remaining);
 
-#endif
+void GunUI_ShowNetwork(const char *status);
 
+#endif

@@ -10,4 +10,3 @@ void Vibration_Update(uint32_t now_ms);
 void Vibration_Stop(void);
 
 #endif
-

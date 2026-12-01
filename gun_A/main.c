@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "driverlib/sysctl.h"
 #include "driverlib/systick.h"
+#include "driverlib/interrupt.h"
 #include "gun_app.h"
 
 static volatile uint32_t s_ms = 0;
@@ -35,6 +36,7 @@ int main(void)
     SysTickIntRegister(TickISR);
     SysTickIntEnable();
     SysTickEnable();
+    IntMasterEnable();
 
     GunApp_Init();
 
@@ -43,4 +45,3 @@ int main(void)
         SysCtlDelay(SysCtlClockGet() / (3U * 1000U));
     }
 }
-
