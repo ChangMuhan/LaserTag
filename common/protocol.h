@@ -18,7 +18,8 @@ typedef enum {
     MSG_RESET,          // 任一端: 新局重置
     MSG_STATE,          // 任一端: 状态同步
     MSG_HEARTBEAT,      // 心跳保活
-    MSG_ACK             // 确认应答
+    MSG_ACK,            // 确认应答
+    MSG_STOP            // 靶端结束本局，编号7
 } msg_type_t;
 
 /* ===== 消息结构 ===== */
@@ -83,6 +84,12 @@ typedef struct {
     uint16_t ack_id;            // 确认的ID
 } msg_ack_t;
 
+typedef struct {
+    msg_header_t header;
+    uint16_t session_id;
+    uint8_t reason;
+} msg_stop_t;
+
 #pragma pack(pop)
 
 /* ===== 协议常量 ===== */
@@ -134,5 +141,7 @@ void protocol_build_state(msg_state_t *msg, uint16_t session_id,
  * 返回: 消息类型, 失败返回-1
  */
 int protocol_parse_message(const uint8_t *data, uint8_t len, void *msg_out);
+
+void protocol_build_stop(msg_stop_t *msg, uint16_t session_id, uint8_t reason);
 
 #endif // PROTOCOL_H

@@ -1,3 +1,13 @@
+# 枪端 Wi-Fi 集成更新
+
+当前分支已引入 changmuhan-work 的枪端代码，并增加 ESP-01S 通信。
+
+**优先阅读 [枪端 Wi-Fi 接线、协议、CCS 与验收说明](docs/GUN_WIFI_INTEGRATION.md)。**
+新工程使用 PB0/PB1 的 UART1；下方旧文档中的 PD6/PD7、PD2 复位方案不适用于此枪工程。
+本次验证为主机模拟测试，尚未在 Windows CCS 完整编译及实机烧录。
+
+---
+
 # LaserTag - 激光打靶系统
 
 **嵌入式课程项目** | TM4C123GH6PM LaunchPad | 双端通信与显示系统
@@ -394,6 +404,6 @@ void test_target_standalone() {
 
 ---
 
-**最后更新**: 2026-11-22  
-**项目状态**: 开发中 (通信显示模块已完成)  
+**最后更新**: 2026-11-22
+**项目状态**: 开发中 (通信显示模块已完成)
 **GitHub**: https://github.com/ChangMuhan/LaserTag

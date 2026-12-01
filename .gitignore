@@ -10,10 +10,7 @@
 *.out
 *.axf
 
-# IDE工程文件
-.ccsproject
-.cproject
-.project
+# IDE本机状态（CCS工程配置需要共享）
 .settings/
 .launches/
 Debug/
@@ -51,3 +48,8 @@ Desktop.ini
 
 # 日志
 *.log
+
+# Host test cache
+__pycache__/
+*.pyc
+.metadata/

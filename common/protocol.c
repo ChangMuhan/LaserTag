@@ -140,7 +140,7 @@ void protocol_build_state(msg_state_t *msg, uint16_t session_id,
  * 返回: 消息类型, 失败返回-1
  */
 int protocol_parse_message(const uint8_t *data, uint8_t len, void *msg_out) {
-    if (len < sizeof(msg_header_t) || data[0] != MSG_START_MARKER) {
+    if (!data || !msg_out || len < sizeof(msg_header_t) || data[0] != MSG_START_MARKER || (unsigned)data[2] + sizeof(msg_header_t) != len) {
         return -1;
     }
 
@@ -154,43 +154,74 @@ int protocol_parse_message(const uint8_t *data, uint8_t len, void *msg_out) {
     // 根据类型复制数据
     switch (type) {
         case MSG_ARM:
-            if (len >= sizeof(msg_arm_t)) {
+            if (len == sizeof(msg_arm_t)) {
                 memcpy(msg_out, data, sizeof(msg_arm_t));
                 return MSG_ARM;
             }
             break;
 
         case MSG_READY:
-            if (len >= sizeof(msg_ready_t)) {
+            if (len == sizeof(msg_ready_t)) {
                 memcpy(msg_out, data, sizeof(msg_ready_t));
                 return MSG_READY;
             }
             break;
 
         case MSG_RESULT:
-            if (len >= sizeof(msg_result_t)) {
+            if (len == sizeof(msg_result_t)) {
                 memcpy(msg_out, data, sizeof(msg_result_t));
                 return MSG_RESULT;
             }
             break;
 
         case MSG_RESET:
-            if (len >= sizeof(msg_reset_t)) {
+            if (len == sizeof(msg_reset_t)) {
                 memcpy(msg_out, data, sizeof(msg_reset_t));
                 return MSG_RESET;
             }
             break;
 
         case MSG_STATE:
-            if (len >= sizeof(msg_state_t)) {
+            if (len == sizeof(msg_state_t)) {
                 memcpy(msg_out, data, sizeof(msg_state_t));
                 return MSG_STATE;
             }
             break;
 
+        case MSG_STOP:
+            if (len == sizeof(msg_stop_t)) {
+                memcpy(msg_out, data, sizeof(msg_stop_t));
+                return MSG_STOP;
+            }
+            break;
+        case MSG_ACK:
+            if (len == sizeof(msg_ack_t)) {
+                memcpy(msg_out, data, sizeof(msg_ack_t));
+                return MSG_ACK;
+            }
+            break;
+        case MSG_HEARTBEAT:
+            if (len == sizeof(msg_heartbeat_t)) {
+                memcpy(msg_out, data, sizeof(msg_heartbeat_t));
+                return MSG_HEARTBEAT;
+            }
+            break;
         default:
             return -1;
     }
 
     return -1;
+}
+
+void protocol_build_stop(msg_stop_t *msg, uint16_t session_id, uint8_t reason) {
+    uint8_t *data = (uint8_t *)msg;
+    uint8_t sum = 0, i;
+    memset(msg, 0, sizeof(*msg));
+    msg->header.start_marker = MSG_START_MARKER;
+    msg->header.msg_type = MSG_STOP;
+    msg->header.length = 3;
+    msg->session_id = session_id;
+    msg->reason = reason;
+    for (i = 0; i < sizeof(*msg); ++i) if (i != 3) sum += data[i];
+    msg->header.checksum = (uint8_t)~sum;
 }
