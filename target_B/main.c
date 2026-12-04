@@ -198,9 +198,10 @@ int main(void)
             } else if (v.state == TARGET_FINISHED) {
                 small_text(0, 0, "FINAL SCORE");
                 small_text(1, 58, "");
-                small_text(2, 145, "PRESS START");
+                small_text(2, 145, TargetNet_PeerReady(now) ? "PRESS START" : "WAIT FOR GUN");
             } else {
-                small_text(0, 0, setup_states[v.state]);
+                small_text(0, 0, v.state == TARGET_IDLE && !TargetNet_PeerReady(now)
+                                 ? "WAIT FOR GUN" : setup_states[v.state]);
                 small_text(1, 58, "");
                 small_text(2, 145, "");
             }

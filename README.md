@@ -1,5 +1,8 @@
 # LaserTag：枪靶 Wi-Fi 联调版
 
+靶板上电后显示 `WAIT FOR GUN`。收到枪端有效心跳后才显示 `WAIT START`，此时按 PD1 开局。断线结束后同样等待新心跳，看到 `PRESS START` 再按键重新开始。
+
+
 本分支 `changmuhan-work` 将枪端与靶端适配为一套双板游戏，靶端更新至 `dengyingying-work` 的 `5e5258b`，保留枪端联网修复。
 
 **枪、靶工程已在 Windows CCS 完成 Debug 和 Release 编译、链接，尚未完成烧录与真实无线/光路验收。** 枪端原代码没有明确的激光 GPIO 驱动，接入位置见下文；不能把编译通过等同于实物已经能打靶。

@@ -26,13 +26,14 @@ static void advance(unsigned ms){unsigned t,i,n;uint8_t copy[8192];
 }
 static void start(unsigned difficulty){assert(TargetNet_Start((uint8_t)difficulty,now));advance(100);assert(TargetNet_View(now).state==TARGET_RUNNING);assert(GunNet_TakeReset());assert(GunNet_ResetAmmo()==(difficulty==0?20:difficulty==1?12:8));}
 static void shot(bool hit){unsigned wait;assert(GunNet_RequestShot(now));for(wait=0;wait<2000;wait+=10){advance(10);if(GunNet_TakeFire())break;}assert(wait<2000);assert(!GunNet_TakeFire());if(hit)TargetNet_SensorHit();advance(hit?800:1800);}
-int main(void){unsigned i;TargetView v;GunNet_Init(0);TargetNet_Init(0);start(0);
+int main(void){unsigned i;TargetView v;GunNet_Init(0);TargetNet_Init(0);
+ assert(!TargetNet_Start(0,now));advance(1100);assert(TargetNet_PeerReady(now));start(0);
  drop_ready=true;shot(true);assert(TargetNet_View(now).shots==1);assert(TargetNet_View(now).score==1);
  drop_result=true;shot(true);assert(TargetNet_View(now).score==2);
  for(i=2;i<6;i++)shot(true);advance(1000);v=TargetNet_View(now);assert(v.state==TARGET_FINISHED&&v.reason==1&&v.score==6&&v.shots==6);assert(!GunNet_RequestShot(now));
  start(2);for(i=0;i<8;i++)shot(false);advance(1000);v=TargetNet_View(now);assert(v.reason==2&&v.shots==8&&v.score==0);assert(!GunNet_RequestShot(now));
  start(1);advance(46000);assert(TargetNet_View(now).reason==3);assert(!GunNet_RequestShot(now));
- start(0);online=false;advance(20);assert(TargetNet_View(now).reason==4);assert(!GunNet_RequestShot(now));online=true;advance(50);assert(!GunNet_RequestShot(now));start(2);
+ start(0);online=false;advance(20);assert(TargetNet_View(now).reason==4);assert(!GunNet_RequestShot(now));online=true;assert(!TargetNet_Start(0,now));advance(1100);assert(!GunNet_RequestShot(now));start(2);
  /* Last bullet hits goal: last-shot result must win over empty-ammo stop. */
  shot(false);shot(false);for(i=0;i<6;i++)shot(true);advance(1000);v=TargetNet_View(now);assert(v.reason==1&&v.ammo==0&&v.shots==8&&v.score==6);
  puts("paired gun/target tests passed");return 0;}

@@ -13,6 +13,8 @@ static uint16_t current, completed;
 static bool pending, emitted, sensed, hit_event, result_pending, stop_acked, linked;
 static uint8_t frame[64], result[11];
 static unsigned used;
+static bool heartbeat_seen;
+static uint32_t peer_heartbeat;
 static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0]|((uint16_t)p[1]<<8)); }
 static void put16(uint8_t *p,uint16_t v) { p[0]=(uint8_t)v; p[1]=(uint8_t)(v>>8); }
 static void seal(uint8_t *p,unsigned n)
@@ -44,7 +46,7 @@ static void message(unsigned n)
 {
     uint8_t kind=frame[1];
     if(!protocol_verify_checksum(frame,(uint8_t)n)) return;
-    if(kind==MSG_HEARTBEAT && n==8) { last_rx=clock_ms;return; }
+    if(kind==MSG_HEARTBEAT && n==8) { heartbeat_seen=true;peer_heartbeat=last_rx=clock_ms;return; }
     if(kind==MSG_ACK && n==7) {
         uint16_t id=u16(frame+5);uint8_t ack=frame[4];
         if(ack==MSG_CONFIG && id==view.session && view.state==TARGET_CONFIGURING) {
@@ -88,14 +90,19 @@ void TargetNet_Byte(uint8_t b)
 }
 void TargetNet_Init(uint32_t now)
 {
+    heartbeat_seen=false;
     memset(&view,0,sizeof(view));view.goal=TARGET_HIT_GOAL;
     current=completed=0;used=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=linked=false;
     clock_ms=last_rx=last_send=last_heartbeat=now;WifiLink_Init(now);
 }
+bool TargetNet_PeerReady(uint32_t now)
+{
+    return WifiLink_Connected() && heartbeat_seen && now-peer_heartbeat < 5000u;
+}
 bool TargetNet_Start(uint8_t difficulty,uint32_t now)
 {
     uint16_t session;
-    if(difficulty>2 || !WifiLink_Connected() || (view.state!=TARGET_IDLE && view.state!=TARGET_FINISHED))return false;
+    if(difficulty>2 || !TargetNet_PeerReady(now) || (view.state!=TARGET_IDLE && view.state!=TARGET_FINISHED))return false;
     session=(uint16_t)(view.session+1u);if(!session)session=1;
     memset(&view,0,sizeof(view));view.session=session;view.goal=TARGET_HIT_GOAL;
     view.difficulty=difficulty;view.ammo=bullets[difficulty];view.state=TARGET_CONFIGURING;
@@ -107,7 +114,7 @@ void TargetNet_Poll(uint32_t now)
     uint8_t p[5];clock_ms=now;WifiLink_Poll(now);
     if(!WifiLink_Connected()) {
         if(linked && view.state!=TARGET_IDLE && view.state!=TARGET_FINISHED)finish(4);
-        linked=false;used=0;return;
+        linked=false;heartbeat_seen=false;used=0;return;
     }
     linked=true;
     if(view.state==TARGET_RUNNING) {
