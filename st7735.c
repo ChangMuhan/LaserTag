@@ -25,8 +25,8 @@
 #define TFT_WIDTH  128
 #define TFT_HEIGHT 160
 
-#define CS_LOW()   GPIOPinWrite(TFT_CS_PORT,  TFT_CS_PIN,  0)
-#define CS_HIGH()  GPIOPinWrite(TFT_CS_PORT,  TFT_CS_PIN,  TFT_CS_PIN)
+#define CS_LOW()   GPIOPinWrite(TFT_CS_PORT, TFT_CS_PIN, 0)
+#define CS_HIGH()  GPIOPinWrite(TFT_CS_PORT, TFT_CS_PIN, TFT_CS_PIN)
 #define DC_LOW()   GPIOPinWrite(TFT_DC_PORT,  TFT_DC_PIN,  0)
 #define DC_HIGH()  GPIOPinWrite(TFT_DC_PORT,  TFT_DC_PIN,  TFT_DC_PIN)
 #define RST_LOW()  GPIOPinWrite(TFT_RST_PORT, TFT_RST_PIN, 0)
@@ -79,37 +79,9 @@ static void set_addr_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
     write_cmd(0x2C);  // RAMWR
 }
 
-void ST7735_Init(void)
+static void init_display(void)
 {
     int i;
-
-    SysCtlPeripheralEnable(SYSCTL_PERIPH_SSI0);
-    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOA);
-    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOB);
-
-    // SSI0：PA2=时钟，PA5=数据发送
-    GPIOPinConfigure(GPIO_PA2_SSI0CLK);
-    GPIOPinConfigure(GPIO_PA5_SSI0TX);
-    GPIOPinTypeSSI(GPIO_PORTA_BASE, GPIO_PIN_5 | GPIO_PIN_2);
-    SSIConfigSetExpClk(SSI0_BASE, SysCtlClockGet(),
-                       SSI_FRF_MOTO_MODE_0, SSI_MODE_MASTER, 4000000, 8);
-    SSIEnable(SSI0_BASE);
-
-    // CS / DC / RST 为普通输出
-    GPIOPinTypeGPIOOutput(TFT_CS_PORT,  TFT_CS_PIN);
-    GPIOPinTypeGPIOOutput(TFT_DC_PORT,  TFT_DC_PIN);
-    GPIOPinTypeGPIOOutput(TFT_RST_PORT, TFT_RST_PIN);
-    CS_HIGH();
-    DC_HIGH();
-
-    // 复位脉冲
-    RST_HIGH();
-    delay_ms(10);
-    RST_LOW();
-    delay_ms(10);
-    RST_HIGH();
-    delay_ms(120);
-
     // ---- 初始化序列（ST7735R，128x160）----
     write_cmd(0x01);              // SWRESET
     delay_ms(150);
@@ -163,6 +135,35 @@ void ST7735_Init(void)
     ST7735_FillScreen(ST7735_BLACK);
 }
 
+void ST7735_Init(void)
+{
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_SSI0);
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOA);
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOB);
+    while (!SysCtlPeripheralReady(SYSCTL_PERIPH_SSI0) ||
+           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOA) ||
+           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOB)) {}
+
+    GPIOPinTypeGPIOOutput(TFT_CS_PORT, TFT_CS_PIN | TFT_DC_PIN | TFT_RST_PIN);
+    CS_HIGH();
+    DC_HIGH();
+    GPIOPinConfigure(GPIO_PA2_SSI0CLK);
+    GPIOPinConfigure(GPIO_PA5_SSI0TX);
+    GPIOPinTypeSSI(GPIO_PORTA_BASE, GPIO_PIN_5 | GPIO_PIN_2);
+    SSIConfigSetExpClk(SSI0_BASE, SysCtlClockGet(),
+                      SSI_FRF_MOTO_MODE_0, SSI_MODE_MASTER, 4000000, 8);
+    SSIEnable(SSI0_BASE);
+
+    RST_HIGH();
+    delay_ms(10);
+    RST_LOW();
+    delay_ms(10);
+    RST_HIGH();
+    delay_ms(120);
+
+    init_display();
+}
+
 void ST7735_FillRect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)
 {
     uint8_t hi = color >> 8;
@@ -175,9 +176,10 @@ void ST7735_FillRect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t co
     CS_LOW();
     for (i = 0; i < n; i++)
     {
-        ssi_send(hi);
-        ssi_send(lo);
+        SSIDataPut(SSI0_BASE, hi);
+        SSIDataPut(SSI0_BASE, lo);
     }
+    while (SSIBusy(SSI0_BASE)) {}
     CS_HIGH();
 }
 
@@ -192,9 +194,10 @@ void ST7735_DrawBitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     CS_LOW();
     for (i = 0; i < count; ++i)
     {
-        ssi_send((uint8_t)(pixels[i] >> 8));
-        ssi_send((uint8_t)pixels[i]);
+        SSIDataPut(SSI0_BASE, (uint8_t)(pixels[i] >> 8));
+        SSIDataPut(SSI0_BASE, (uint8_t)pixels[i]);
     }
+    while (SSIBusy(SSI0_BASE)) {}
     CS_HIGH();
 }
 

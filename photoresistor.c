@@ -11,9 +11,11 @@
 #define ADC_SEQUENCE 2U
 
 #define HIT_THRESHOLD 650U
+#define HIT_SAMPLES 5U
 #define RELEASE_SAMPLES 250U
 
 static bool armed[SENSOR_COUNT];
+static uint32_t hit_count[SENSOR_COUNT];
 static uint32_t release_count[SENSOR_COUNT];
 
 // 依次采样 PB4、PB5、PD0。
@@ -47,6 +49,7 @@ void Photoresistor_Init(void)
     ADCSequenceEnable(ADC0_BASE, ADC_SEQUENCE);
     for (i = 0; i < SENSOR_COUNT; ++i) {
         armed[i] = true;
+        hit_count[i] = 0;
         release_count[i] = 0;
     }
 }
@@ -72,13 +75,16 @@ uint32_t Photoresistor_CountHits(void)
     adc_read(samples);
     for (i = 0; i < SENSOR_COUNT; ++i) {
         if (samples[i] < HIT_THRESHOLD) {
-            if (armed[i]) {
+            release_count[i] = 0;
+            if (armed[i] && ++hit_count[i] >= HIT_SAMPLES) {
                 ++hits;
                 armed[i] = false;
             }
-            release_count[i] = 0;
-        } else if (!armed[i] && ++release_count[i] >= RELEASE_SAMPLES) {
-            armed[i] = true;
+        } else {
+            hit_count[i] = 0;
+            if (!armed[i] && ++release_count[i] >= RELEASE_SAMPLES) {
+                armed[i] = true;
+            }
         }
     }
     return hits;
