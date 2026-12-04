@@ -127,8 +127,9 @@ int main(void)
     uint32_t displayed_number = UINT32_MAX;
     uint16_t old_session = 0;
     bool feedback = false, badgeVisible = false;
+    bool round_requested = true;
     char text[22];
-    static const char *setup_states[]={"WAIT START","CONNECTING GAME","WAIT GUN ACK"};
+    static const char *setup_states[]={"WAIT FOR GUN","CONNECTING GAME","WAIT GUN ACK"};
     SysCtlClockSet(SYSCTL_SYSDIV_5|SYSCTL_USE_PLL|SYSCTL_OSC_MAIN|SYSCTL_XTAL_16MHZ);
     SysTickPeriodSet(SysCtlClockGet()/1000u);SysTickIntRegister(tick);SysTickIntEnable();SysTickEnable();IntMasterEnable();
     UART_Init();Photoresistor_Init();ST7735_Init();DFPlayer_Init();
@@ -139,11 +140,14 @@ int main(void)
     Controls_Init();TargetNet_Init(milliseconds);
     while(1) {
         TargetView v;
-        bool start_pressed, hit;
+        bool hit;
         uint32_t seconds_left, main_number;
-        now=milliseconds;TargetNet_Poll(now);start_pressed=Controls_Poll(now);v=TargetNet_View(now);
-        if (start_pressed && (v.state == TARGET_IDLE || v.state == TARGET_FINISHED))
-            (void)TargetNet_Start(0u, now);  // Default round: 60 seconds, 20 shots.
+        now = milliseconds;
+        TargetNet_Poll(now);
+        if (Controls_Poll(now))
+            round_requested = true;
+        if (round_requested && TargetNet_Start(0u, now))
+            round_requested = false;
         /* Always sample to rearm optical edge detector even outside a shot. */
         if (now - sensor_at >= 1u) {
             sensor_at = now;
@@ -198,7 +202,7 @@ int main(void)
             } else if (v.state == TARGET_FINISHED) {
                 small_text(0, 0, "FINAL SCORE");
                 small_text(1, 58, "");
-                small_text(2, 145, "PRESS START");
+                small_text(2, 145, round_requested ? "WAIT FOR GUN" : "PRESS RESET");
             } else {
                 small_text(0, 0, setup_states[v.state]);
                 small_text(1, 58, "");

@@ -24,9 +24,11 @@ static void advance(unsigned ms){unsigned t,i,n;uint8_t copy[8192];
  n=ng;memcpy(copy,to_gun,n);ng=0;for(i=0;i<n;i++)GunNet_Byte(copy[i]);
  n=nt;memcpy(copy,to_target,n);nt=0;for(i=0;i<n;i++)TargetNet_Byte(copy[i]);}
 }
-static void start(unsigned difficulty){assert(TargetNet_Start((uint8_t)difficulty,now));advance(100);assert(TargetNet_View(now).state==TARGET_RUNNING);assert(GunNet_TakeReset());assert(GunNet_ResetAmmo()==(difficulty==0?20:difficulty==1?12:8));}
+static void start(unsigned difficulty){assert(TargetNet_Start((uint8_t)difficulty,now));advance(100);assert(TargetNet_View(now).state==TARGET_RUNNING);assert(GunNet_TakeReset());assert(GunNet_ResetAmmo()==(difficulty==0?10:difficulty==1?12:8));}
 static void shot(bool hit){unsigned wait;assert(GunNet_RequestShot(now));for(wait=0;wait<2000;wait+=10){advance(10);if(GunNet_TakeFire())break;}assert(wait<2000);assert(!GunNet_TakeFire());if(hit)TargetNet_SensorHit();advance(hit?800:1800);}
 int main(void){unsigned i;TargetView v;GunNet_Init(0);TargetNet_Init(0);start(0);
+ shot(true);assert(TargetNet_View(now).score==1);
+ start(0);v=TargetNet_View(now);assert(v.score==0&&v.shots==0&&v.ammo==10&&v.remaining_ms>59000);
  drop_ready=true;shot(true);assert(TargetNet_View(now).shots==1);assert(TargetNet_View(now).score==1);
  drop_result=true;shot(true);assert(TargetNet_View(now).score==2);
  for(i=2;i<6;i++)shot(true);advance(1000);v=TargetNet_View(now);assert(v.state==TARGET_FINISHED&&v.reason==1&&v.score==6&&v.shots==6);assert(!GunNet_RequestShot(now));

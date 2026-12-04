@@ -55,6 +55,13 @@ bool WifiLink_Send(const uint8_t *p,unsigned n)
 }
 static void response(void)
 {
+#ifdef LOG_ESP_REPLIES
+    if (line[0] != '\0') {
+        UART_Send("[ESP] ");
+        UART_Send(line);
+        UART_Send("\r\n");
+    }
+#endif
 #ifndef TARGET_WIFI_SERVER
     if(waiting && step==CONFIG_STEP && !strcmp(line,"WIFI DISCONNECT")) return;
 #endif
