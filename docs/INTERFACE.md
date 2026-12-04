@@ -1,3 +1,5 @@
+> 历史文档：当前双端版本请以 [README](../README.md) 和 [双端协议](DUAL_END_INTEGRATION.md) 为准；下文的引脚、协议和操作流程可能不适用。
+
 # 激光打靶系统 - 接口文档
 
 **项目**: LaserTag  

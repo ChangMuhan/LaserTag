@@ -42,7 +42,7 @@ def main():
                 if now-heartbeat_at >= 1:
                     conn.sendall(frame(5, struct.pack('<I', int(now*1000)&0xFFFFFFFF)))
                     heartbeat_at = now
-                if pending and now >= pending[1]:
+                if pending and pending[1] is not None and now >= pending[1]:
                     sid = pending[0]
                     result = frame(2, struct.pack('<HHBH', args.session, sid, 1, len(cache)+1))
                     cache[sid] = result
@@ -86,9 +86,17 @@ def main():
                             conn.sendall(cache[sid])
                         elif pending is None:
                             conn.sendall(frame(1, payload))
-                            pending = (sid, now+0.2)
+                            pending = (sid, None)
                         elif pending[0] == sid:
                             conn.sendall(frame(1, payload))
+                    elif kind == 9 and len(payload) == 4:
+                        session, sid = struct.unpack('<HH', payload)
+                        if session != args.session:
+                            continue
+                        if sid in cache:
+                            conn.sendall(cache[sid])
+                        elif pending and pending[0] == sid and pending[1] is None:
+                            pending = (sid, now+0.2)
 
 
 if __name__ == '__main__':

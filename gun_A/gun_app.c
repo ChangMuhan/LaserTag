@@ -216,7 +216,7 @@ void GunApp_Update(uint32_t now_ms)
 
     GunNet_Poll(now_ms);
     if (GunNet_TakeReset()) {
-        Ammo_Reload();
+        Ammo_Set(GunNet_ResetAmmo());
         GunUI_ShowAmmo(Ammo_Remaining());
     }
     GunUI_ShowNetwork(GunNet_Status());
