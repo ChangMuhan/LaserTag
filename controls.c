@@ -7,7 +7,7 @@ static bool raw_pressed;
 static bool stable_pressed;
 static uint32_t changed_at;
 
-static bool read_start_button(void)
+static bool read_reset_button(void)
 {
     return (GPIOPinRead(GPIO_PORTD_BASE, GPIO_PIN_1) & GPIO_PIN_1) == 0;
 }
@@ -19,13 +19,13 @@ void Controls_Init(void)
     GPIOPinTypeGPIOInput(GPIO_PORTD_BASE, GPIO_PIN_1);
     GPIOPadConfigSet(GPIO_PORTD_BASE, GPIO_PIN_1, GPIO_STRENGTH_2MA,
                      GPIO_PIN_TYPE_STD_WPU);
-    stable_pressed = raw_pressed = read_start_button();
+    stable_pressed = raw_pressed = read_reset_button();
     changed_at = 0;
 }
 
 bool Controls_Poll(uint32_t now)
 {
-    bool pressed = read_start_button();
+    bool pressed = read_reset_button();
     if (pressed != raw_pressed) {
         raw_pressed = pressed;
         changed_at = now;

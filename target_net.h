@@ -12,6 +12,7 @@ typedef struct {
 } TargetView;
 void TargetNet_Init(uint32_t now);
 void TargetNet_Poll(uint32_t now);
+/* Begin a new session, replacing any current round. */
 bool TargetNet_Start(uint8_t difficulty,uint32_t now);
 void TargetNet_SensorHit(void);
 bool TargetNet_TakeHit(void);

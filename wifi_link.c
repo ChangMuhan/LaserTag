@@ -4,6 +4,10 @@
 #include "wifi_config.h"
 #include <string.h>
 #include <stdio.h>
+#if defined(TARGET_WIFI_SERVER) && defined(PART_TM4C123GH6PM)
+#include "uart.h"
+#define LOG_ESP_REPLIES 1
+#endif
 
 static unsigned step, used, remaining, txlen;
 static uint32_t started, retry_at, clock_ms;
@@ -57,6 +61,17 @@ bool WifiLink_Send(const uint8_t *p,unsigned n)
 }
 static void response(void)
 {
+#ifdef LOG_ESP_REPLIES
+    if (line[0] != '\0') {
+        UART_Send("[ESP] ");
+        UART_Send(line);
+        UART_Send("\r\n");
+    }
+#endif
+#ifndef TARGET_WIFI_SERVER
+    if (waiting && step == CONFIG_STEP && !strcmp(line, "WIFI DISCONNECT"))
+        return;
+#endif
 #ifdef TARGET_WIFI_SERVER
     unsigned id; char extra;
     if(sscanf(line,"%u,CONNECT%c",&id,&extra)==1 && strstr(line,",CONNECT") && step>=CONNECT_STEP) {

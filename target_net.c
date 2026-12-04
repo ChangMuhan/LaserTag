@@ -6,7 +6,7 @@
  * One pending optical window. ARM reserves, SHOT confirms actual emission.
  */
 static const uint16_t seconds[3]={60,45,30};
-static const uint8_t bullets[3]={20,12,8};
+static const uint8_t bullets[3]={10,12,8};
 static TargetView view;
 static uint32_t clock_ms, began, opened, last_send, last_heartbeat, last_rx;
 static uint16_t current, completed;
@@ -95,7 +95,7 @@ void TargetNet_Init(uint32_t now)
 bool TargetNet_Start(uint8_t difficulty,uint32_t now)
 {
     uint16_t session;
-    if(difficulty>2 || !WifiLink_Connected() || (view.state!=TARGET_IDLE && view.state!=TARGET_FINISHED))return false;
+    if(difficulty>2 || !WifiLink_Connected())return false;
     session=(uint16_t)(view.session+1u);if(!session)session=1;
     memset(&view,0,sizeof(view));view.session=session;view.goal=TARGET_HIT_GOAL;
     view.difficulty=difficulty;view.ammo=bullets[difficulty];view.state=TARGET_CONFIGURING;
