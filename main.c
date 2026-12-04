@@ -8,6 +8,12 @@
 #include "st7735.h"
 #include "uart.h"
 #include "dfplayer.h"
+#include "target_net.h"
+#include "controls.h"
+#include "driverlib/systick.h"
+#include "driverlib/interrupt.h"
+#include <stdio.h>
+#include <string.h>
 
 
 #define BADGE_X 34
@@ -105,70 +111,83 @@ static void DrawScore(uint32_t score, uint16_t color)
     }
 }
 
+static volatile uint32_t milliseconds;
+static void tick(void) { milliseconds++; }
+static void small_text(unsigned row,unsigned y,const char *text)
+{
+    static char previous[5][22];unsigned i;
+    if(!strcmp(previous[row],text))return;
+    strncpy(previous[row],text,21);previous[row][21]=0;
+    ST7735_FillRect(0,(uint16_t)y,128,8,ST7735_BLACK);
+    for(i=0;previous[row][i];i++)ST7735_DrawChar((uint16_t)(i*6),(uint16_t)y,(uint8_t)previous[row][i],ST7735_WHITE,ST7735_BLACK,1);
+}
 int main(void)
 {
-    uint32_t score = 0;
-    uint32_t track = 0;
-    uint32_t feedbackTicks = 0;
-    uint32_t badgeTicks = 0;
-
-    // 40MHz 系统时钟（TM4C123G 用 16MHz 晶振 + PLL）
-    SysCtlClockSet(SYSCTL_SYSDIV_5 | SYSCTL_USE_PLL |
-                   SYSCTL_OSC_MAIN | SYSCTL_XTAL_16MHZ);
-
-    UART_Init();                 // 调试串口 UART0
-    Photoresistor_Init();        // 光敏电阻 ADC
-    Photoresistor_Calibrate();   // 采环境光基线
-    ST7735_Init();               // 显示屏
-    DFPlayer_Init();             // 音效播放模块（UART2）
-
-    // 板载蓝灯 PF2，命中时闪一下
+    uint32_t now, feedback_at=0, display_at=0, sensor_at=0;
+    uint16_t old_score=65535,old_session=0;
+    uint8_t difficulty=0;
+    bool feedback = false, badgeVisible = false;
+    char text[22];
+    static const char *levels[]={"EASY","NORMAL","HARD"};
+    static const char *states[]={"SELECT THEN CONFIRM","CONNECTING GAME","WAIT GUN ACK","PLAY","GAME OVER"};
+    SysCtlClockSet(SYSCTL_SYSDIV_5|SYSCTL_USE_PLL|SYSCTL_OSC_MAIN|SYSCTL_XTAL_16MHZ);
+    SysTickPeriodSet(SysCtlClockGet()/1000u);SysTickIntRegister(tick);SysTickIntEnable();SysTickEnable();IntMasterEnable();
+    UART_Init();Photoresistor_Init();ST7735_Init();DFPlayer_Init();
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);
-    GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE, GPIO_PIN_2);
-    GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, 0);
-
-    // 等 DFPlayer 初始化完成（读 SD 卡需要时间），约 1 秒
-    SysCtlDelay(SysCtlClockGet() / 3);
-    DFPlayer_SetVolume(20);      // Startup volume, 0-30
-
-    // 屏幕初始显示 0 分
-    ST7735_FillScreen(ST7735_BLACK);
-    DrawScore(score, ST7735_WHITE);
-
-    UART_Send("Ready. Baseline=");
-    UART_SendNum(Photoresistor_GetBaseline());
-    UART_Send("\r\n");
-
-    while (1)
-    {
-        // 激光直射 → IsHit 只在「光从暗变亮」时返回一次 true
-        if (Photoresistor_IsHit())
-        {
-            score++;
-            track = ((score - 1U) % 6U) + 1U;
-
-            UART_Send("HIT ");
-            UART_SendNum(score);
-            UART_Send("  track=");
-            UART_SendNum(track);
-            UART_Send("\r\n");
-
-            // 命中反馈：按循环播不同音效 + 蓝灯闪 + 分数短暂变红
-            DrawHitBadge(track);
-            badgeTicks = 1000U;                                   // 狼头在最后一次命中后约 1 秒消失
-            DFPlayer_PlayTrack(track);                              // 播放对应音效
-            GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, GPIO_PIN_2);  // 蓝灯亮
-            DrawScore(score, ST7735_RED);  // 分数变红
-            feedbackTicks = 200U;                                  // 红色分数和蓝灯保持约 200ms
+    while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF)){}
+    GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE,GPIO_PIN_2);GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);
+    SysCtlDelay(SysCtlClockGet()/3u);DFPlayer_SetVolume(20);
+    Controls_Init();ST7735_FillScreen(ST7735_BLACK);TargetNet_Init(milliseconds);
+    while(1) {
+        unsigned buttons;TargetView v;
+        now=milliseconds;TargetNet_Poll(now);buttons=Controls_Poll(now);v=TargetNet_View(now);
+        if(v.state==TARGET_IDLE||v.state==TARGET_FINISHED) {
+            if(buttons&1u)difficulty=(uint8_t)((difficulty+2u)%3u);
+            if(buttons&2u)difficulty=(uint8_t)((difficulty+1u)%3u);
+            if(buttons&4u)(void)TargetNet_Start(difficulty,now);
         }
-
-        SysCtlDelay(SysCtlClockGet() / 3000);   // ~1ms，控制主循环速度
-        if (feedbackTicks != 0U && --feedbackTicks == 0U)
-        {
-            GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, 0);
-            DrawScore(score, ST7735_WHITE);
+        /* Always sample to rearm optical edge detector even outside a shot. */
+        if (now - sensor_at >= 1u) {
+            sensor_at = now;
+            if (Photoresistor_CountHits() != 0u)
+                TargetNet_SensorHit();
         }
-        if (badgeTicks != 0U && --badgeTicks == 0U)
+        v=TargetNet_View(now);
+        if (v.session != old_session) {
+            old_session = v.session;
+            old_score = 65535u;
+            feedback = false;
+            badgeVisible = false;
             ST7735_FillRect(BADGE_X, BADGE_Y, BADGE_SIZE, BADGE_SIZE, ST7735_BLACK);
+            GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, 0);
+        }
+        if(TargetNet_TakeHit()) {
+            uint32_t track=((v.score-1u)%6u)+1u;
+            DrawHitBadge(track);DFPlayer_PlayTrack((uint16_t)track);
+            GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,GPIO_PIN_2);
+            feedback = true;
+            badgeVisible = true;
+            feedback_at = now;
+        }
+        if(feedback && now-feedback_at>=200u) {
+            feedback = false;
+            GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);DrawScore(v.score,ST7735_WHITE);
+        }
+        if (badgeVisible && now - feedback_at >= 1000u) {
+            badgeVisible = false;
+            ST7735_FillRect(BADGE_X, BADGE_Y, BADGE_SIZE, BADGE_SIZE, ST7735_BLACK);
+        }
+        if(v.score!=old_score){old_score=v.score;DrawScore(v.score,feedback?ST7735_RED:ST7735_WHITE);}
+        if(now-display_at>=200u){
+            display_at=now;
+            snprintf(text,sizeof(text),"LEVEL %s",levels[difficulty]);small_text(0,0,text);
+            snprintf(text,sizeof(text),"TIME %lu AMMO %u",(unsigned long)((v.remaining_ms+999u)/1000u),(unsigned)v.ammo);small_text(1,58,text);
+            if(v.shots)snprintf(text,sizeof(text),"ACC %u%% %u/%u",(unsigned)(100u*v.score/v.shots),(unsigned)v.score,(unsigned)v.shots);
+            else { snprintf(text,sizeof(text),"ACC -- 0/0"); }
+            small_text(2,134,text);
+            if(v.state==TARGET_FINISHED)snprintf(text,sizeof(text),"END %u CONFIRM RETRY",(unsigned)v.reason);
+            else { snprintf(text,sizeof(text),"%s",states[v.state]); }
+            small_text(3,145,text);
+        }
     }
 }

@@ -5,13 +5,11 @@
 #include <stdbool.h>
 
 // 光敏电阻模块（AO 模拟输出）驱动
-// AO 接 PB4 = ADC0 模拟输入 AIN10
+// ADC0 依次读取 PB4、PB5、PD0
 
 void     Photoresistor_Init(void);       // 初始化 ADC
-void     Photoresistor_Calibrate(void);  // 采 200 次取环境光基线
-uint32_t Photoresistor_Read(void);       // 读一次 ADC，返回 0~4095
-uint32_t Photoresistor_GetBaseline(void); // 返回当前环境光基线
-void     Photoresistor_SetMargin(uint32_t margin); // 设置突增阈值（默认 300）
-bool     Photoresistor_IsHit(void);      // 边沿触发：光从暗变亮返回一次 true
+uint32_t Photoresistor_Read(void);       // 读取 PB4，返回 0~4095
+uint32_t Photoresistor_GetThreshold(void); // 返回三路共用的固定阈值
+uint32_t Photoresistor_CountHits(void);   // 返回本轮新命中的路数（0~3）
 
 #endif

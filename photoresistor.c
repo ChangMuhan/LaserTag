@@ -7,112 +7,79 @@
 #include "driverlib/adc.h"
 #include "photoresistor.h"
 
-// 光敏电阻 AO 引脚：PB4 = ADC0 的 AIN10
-#define LDR_PORT   GPIO_PORTB_BASE
-#define LDR_PIN    GPIO_PIN_4
-#define LDR_ADC_CH ADC_CTL_CH10
+#define SENSOR_COUNT 3U
+#define ADC_SEQUENCE 2U
 
-// 注意：这个模块光越强，AO 电压越低，所以「命中」是 ADC 明显下降。
-#define HIT_MARGIN 300   // ADC 读数比环境光基线下降至少 300 时触发命中
-#define NEAR_BAND  150   // 正常环境光允许的波动范围，超出说明被遮住或被打中
-#define RELEASE_SAMPLES 250U // 回到环境光范围约 250ms，滤掉短暂晃离
+#define HIT_THRESHOLD 650U
+#define RELEASE_SAMPLES 250U
 
-static uint32_t baseline   = 0;    // 环境光基线
-static bool     armed      = true; // 是否允许计分（光离开后才重新允许）
-static uint32_t upd_count  = 0;    // 基线更新计数器
-static uint32_t release_count = 0;
+static bool armed[SENSOR_COUNT];
+static uint32_t release_count[SENSOR_COUNT];
 
-// 读一次 ADC（序列 3，处理器触发）
-static uint32_t adc_read(void)
+// 依次采样 PB4、PB5、PD0。
+static void adc_read(uint32_t samples[4])
 {
-    uint32_t v[1];
-    ADCIntClear(ADC0_BASE, 3);
-    ADCProcessorTrigger(ADC0_BASE, 3);
-    while (!ADCIntStatus(ADC0_BASE, 3, false)) {}
-    ADCSequenceDataGet(ADC0_BASE, 3, v);
-    return v[0];
+    ADCIntClear(ADC0_BASE, ADC_SEQUENCE);
+    ADCProcessorTrigger(ADC0_BASE, ADC_SEQUENCE);
+    while (!ADCIntStatus(ADC0_BASE, ADC_SEQUENCE, false)) {}
+    ADCSequenceDataGet(ADC0_BASE, ADC_SEQUENCE, samples);
 }
 
 void Photoresistor_Init(void)
 {
+    uint32_t i;
+
     SysCtlPeripheralEnable(SYSCTL_PERIPH_ADC0);
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOB);
-    GPIOPinTypeADC(LDR_PORT, LDR_PIN);
-    ADCSequenceConfigure(ADC0_BASE, 3, ADC_TRIGGER_PROCESSOR, 0);
-    ADCSequenceStepConfigure(ADC0_BASE, 3, 0,
-                             LDR_ADC_CH | ADC_CTL_IE | ADC_CTL_END);
-    ADCSequenceEnable(ADC0_BASE, 3);
-}
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOD);
+    while (!SysCtlPeripheralReady(SYSCTL_PERIPH_ADC0) ||
+           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOB) ||
+           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOD)) {}
 
-void Photoresistor_Calibrate(void)
-{
-    uint32_t sum = 0;
-    int i;
-
-    for (i = 0; i < 200; i++)
-    {
-        sum += adc_read();
-        SysCtlDelay(SysCtlClockGet() / 3000);  // ~1ms
+    GPIOPinTypeADC(GPIO_PORTB_BASE, GPIO_PIN_4 | GPIO_PIN_5);
+    GPIOPinTypeADC(GPIO_PORTD_BASE, GPIO_PIN_0);
+    ADCSequenceDisable(ADC0_BASE, ADC_SEQUENCE);
+    ADCSequenceConfigure(ADC0_BASE, ADC_SEQUENCE, ADC_TRIGGER_PROCESSOR, 0);
+    ADCSequenceStepConfigure(ADC0_BASE, ADC_SEQUENCE, 0, ADC_CTL_CH10);
+    ADCSequenceStepConfigure(ADC0_BASE, ADC_SEQUENCE, 1, ADC_CTL_CH11);
+    ADCSequenceStepConfigure(ADC0_BASE, ADC_SEQUENCE, 2,
+                             ADC_CTL_CH7 | ADC_CTL_IE | ADC_CTL_END);
+    ADCSequenceEnable(ADC0_BASE, ADC_SEQUENCE);
+    for (i = 0; i < SENSOR_COUNT; ++i) {
+        armed[i] = true;
+        release_count[i] = 0;
     }
-    baseline = sum / 200;
 }
 
 uint32_t Photoresistor_Read(void)
 {
-    return adc_read();
+    uint32_t samples[4];
+    adc_read(samples);
+    return samples[0];
 }
 
-uint32_t Photoresistor_GetBaseline(void)
+uint32_t Photoresistor_GetThreshold(void)
 {
-    return baseline;
+    return HIT_THRESHOLD;
 }
 
-void Photoresistor_SetMargin(uint32_t margin)
+uint32_t Photoresistor_CountHits(void)
 {
-    // 供外部调命中阈值用（当前 main 里未调用）
-}
+    uint32_t samples[4];
+    uint32_t i;
+    uint32_t hits = 0;
 
-// 边沿触发命中判断：
-//   - 读数明显低于基线（更亮）→ 命中一次
-//   - 光持续亮着 → 不再计
-//   - 连续多次读数回到基线附近 → 重新允许计分
-bool Photoresistor_IsHit(void)
-{
-    uint32_t now = adc_read();
-    bool bright = (now < baseline && baseline - now >= HIT_MARGIN);
-
-    if (!armed)
-    {
-        uint32_t difference = now < baseline ? baseline - now : now - baseline;
-
-        if (difference > NEAR_BAND)
-            release_count = 0;
-        else if (++release_count >= RELEASE_SAMPLES)
-            armed = true;
-
-        return false;
-    }
-
-    if (bright)
-    {
-        armed = false;
-        release_count = 0;
-        upd_count = 0;
-        return true;
-    }
-
-    // 遮挡时读数远高于基线，不更新基线，以免移开遮挡时误触发。
-    if (now < baseline + NEAR_BAND)
-    {
-        upd_count++;
-        if (upd_count >= 200)   // 主循环约 1ms，约 200ms 更新一次
-        {
-            upd_count = 0;
-            if (now < baseline)
-                baseline -= (baseline - now) / 8;
-            else
-                baseline += (now - baseline) / 8;
+    adc_read(samples);
+    for (i = 0; i < SENSOR_COUNT; ++i) {
+        if (samples[i] < HIT_THRESHOLD) {
+            if (armed[i]) {
+                ++hits;
+                armed[i] = false;
+            }
+            release_count[i] = 0;
+        } else if (!armed[i] && ++release_count[i] >= RELEASE_SAMPLES) {
+            armed[i] = true;
         }
     }
-    return false;
+    return hits;
 }
