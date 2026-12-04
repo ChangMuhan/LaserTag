@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #if defined(TARGET_WIFI_SERVER) && defined(PART_TM4C123GH6PM)
+#include "protocol.h"
 #include "uart.h"
 #define LOG_ESP_REPLIES 1
 #endif
@@ -16,8 +17,10 @@ static char line[160];
 static uint8_t tx[64];
 #ifdef TARGET_WIFI_SERVER
 static unsigned client_id;
+enum { RESET_ESP_STEP = 1, STOP_SERVER_STEP = 4, SINGLE_CONNECTION_STEP = 5 };
 static const char *commands[] = {
-    "AT\r\n", "ATE0\r\n", "AT+CWMODE=2\r\n", "AT+CIPMODE=0\r\n",
+    "AT\r\n", "AT+RST\r\n", "ATE0\r\n", "AT+CWMODE=2\r\n",
+    "AT+CIPSERVER=0\r\n", "AT+CIPMUX=0\r\n", "AT+CIPMODE=0\r\n",
     "AT+CIPMUX=1\r\n", "AT+CIPDINFO=0\r\n",
     "AT+CIPAP=\"" GUN_WIFI_IP "\"\r\n"
 };
@@ -74,6 +77,25 @@ static void response(void)
 #endif
 #ifdef TARGET_WIFI_SERVER
     unsigned id; char extra;
+    if (waiting && step == RESET_ESP_STEP) {
+        // The command's OK can arrive before the old TCP links are gone.
+        if (!strcmp(line, "ready")) {
+            waiting = false;
+            step++;
+        } else if (!strcmp(line, "ERROR") || !strcmp(line, "FAIL")) {
+            failed();
+        }
+        return;
+    }
+    if (waiting && step == STOP_SERVER_STEP && !strcmp(line, "ERROR")) {
+        // Some AT firmware returns ERROR when there is no server to stop.
+        // CIPMUX=0 must still succeed before we change the transfer mode.
+        waiting = false;
+        step = SINGLE_CONNECTION_STEP;
+        return;
+    }
+    if (waiting && step == STOP_SERVER_STEP && !strcmp(line, "CLOSED"))
+        return;
     if(sscanf(line,"%u,CONNECT%c",&id,&extra)==1 && strstr(line,",CONNECT") && step>=CONNECT_STEP) {
         if(!connected) { client_id=id; connected=true; }
         return;
@@ -90,6 +112,10 @@ static void response(void)
        !strcmp(line,"SEND FAIL") || !strncmp(line,"busy",4)) { failed(); return; }
     if(waiting && step<IDLE_STEP && !strcmp(line,"OK")) {
         waiting=false; step++;
+#ifdef LOG_ESP_REPLIES
+        if (step == IDLE_STEP)
+            UART_Send("[MCU] TCP SERVER READY\r\n");
+#endif
 #ifndef TARGET_WIFI_SERVER
         if(step==IDLE_STEP) connected=true;
 #endif
@@ -101,7 +127,15 @@ static void feed(uint8_t c)
 {
     if(remaining) { if(payload_accept) GunNet_Byte(c); remaining--; return; }
     if(c=='>' && step==PROMPT_STEP && waiting) {
-        WifiIO_Write(tx,txlen); step=SENT_STEP; started=clock_ms; used=0; return;
+        WifiIO_Write(tx,txlen);
+#ifdef LOG_ESP_REPLIES
+        if (txlen == sizeof(msg_reset_t) && tx[0] == MSG_START_MARKER && tx[1] == MSG_RESET) {
+            UART_Send("[TX] RESET session=");
+            UART_SendNum((uint32_t)tx[4] | ((uint32_t)tx[5] << 8));
+            UART_Send("\r\n");
+        }
+#endif
+        step=SENT_STEP; started=clock_ms; used=0; return;
     }
     if(c=='\r') return;
     if(c=='\n') { line[used]=0; response(); used=0; return; }
@@ -131,7 +165,18 @@ void WifiLink_Poll(uint32_t now)
     int c; char cmd[140]; unsigned budget=2048;
     clock_ms=now;
     while(budget-- && (c=WifiIO_Read())!=-1) {
-        if(c==-2) { failed(); break; } feed((uint8_t)c);
+        if(c==-2) {
+#ifdef TARGET_WIFI_SERVER
+            // ESP boot output can cause a framing error at the AT baud rate.
+            if (waiting && step == RESET_ESP_STEP) {
+                used = 0;
+                continue;
+            }
+#endif
+            failed();
+            break;
+        }
+        feed((uint8_t)c);
     }
     if(waiting) {
         uint32_t timeout=step==CONFIG_STEP?20000u:5000u;
@@ -145,6 +190,9 @@ void WifiLink_Poll(uint32_t now)
         snprintf(cmd,sizeof(cmd),"AT+CWSAP=\"%s\",\"%s\",5,3\r\n",GUN_WIFI_SSID,GUN_WIFI_PASSWORD);
         send_command(cmd);
     } else if(step==CONNECT_STEP) {
+#ifdef LOG_ESP_REPLIES
+        UART_Send("[MCU] START TCP SERVER\r\n");
+#endif
         snprintf(cmd,sizeof(cmd),"AT+CIPSERVER=1,%u\r\n",GUN_WIFI_PORT); send_command(cmd);
     }
 #else

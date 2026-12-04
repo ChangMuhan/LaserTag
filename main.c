@@ -140,12 +140,17 @@ int main(void)
     Controls_Init();TargetNet_Init(milliseconds);
     while(1) {
         TargetView v;
+        Controls_ResetSource reset_source;
         bool hit;
         uint32_t seconds_left, main_number;
         now = milliseconds;
         TargetNet_Poll(now);
-        if (Controls_Poll(now))
+        reset_source = Controls_Poll(now);
+        if (reset_source != CONTROLS_NONE) {
+            UART_Send(reset_source == CONTROLS_PD1 ? "[PD1] RESET REQUEST\r\n"
+                                                   : "[SW1] RESET REQUEST\r\n");
             round_requested = true;
+        }
         if (round_requested && TargetNet_Start(0u, now))
             round_requested = false;
         /* Always sample to rearm optical edge detector even outside a shot. */

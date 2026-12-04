@@ -1,12 +1,11 @@
 #ifndef TARGET_NET_H
 #define TARGET_NET_H
 #include <stdint.h>
-#define TARGET_HIT_GOAL 6u
 #include <stdbool.h>
 typedef enum { TARGET_IDLE, TARGET_CONFIGURING, TARGET_RESETTING, TARGET_RUNNING, TARGET_FINISHED } TargetState;
 typedef struct {
     uint16_t session, score, shots;
-    uint8_t difficulty, ammo, goal, reason;
+    uint8_t difficulty, ammo, reason;
     uint32_t remaining_ms;
     TargetState state;
 } TargetView;

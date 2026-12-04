@@ -37,8 +37,7 @@ static void conclude(bool hit)
     protocol_build_result(&m,view.session,current,hit,view.score);
     memcpy(result,&m,sizeof(m));result_pending=true;completed=current;
     pending=false;last_send=clock_ms-500u;
-    if(view.score>=view.goal) finish(1);
-    else if(!view.ammo) finish(2);
+    if(!view.ammo) finish(2);
 }
 static void message(unsigned n)
 {
@@ -88,7 +87,7 @@ void TargetNet_Byte(uint8_t b)
 }
 void TargetNet_Init(uint32_t now)
 {
-    memset(&view,0,sizeof(view));view.goal=TARGET_HIT_GOAL;
+    memset(&view,0,sizeof(view));
     current=completed=0;used=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=linked=false;
     clock_ms=last_rx=last_send=last_heartbeat=now;WifiLink_Init(now);
 }
@@ -97,7 +96,7 @@ bool TargetNet_Start(uint8_t difficulty,uint32_t now)
     uint16_t session;
     if(difficulty>2 || !WifiLink_Connected())return false;
     session=(uint16_t)(view.session+1u);if(!session)session=1;
-    memset(&view,0,sizeof(view));view.session=session;view.goal=TARGET_HIT_GOAL;
+    memset(&view,0,sizeof(view));view.session=session;
     view.difficulty=difficulty;view.ammo=bullets[difficulty];view.state=TARGET_CONFIGURING;
     current=completed=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=false;
     clock_ms=began=last_rx=now;last_send=now-500u;return true;
