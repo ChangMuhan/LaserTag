@@ -2,15 +2,18 @@
 #include "../gun_A/wifi/wifi_link.h"
 #include "../common/protocol.h"
 #include <string.h>
-/* CONFIG=8: session:u16, ammo:u8, seconds:u16. SHOT=9: session:u16, shot:u16.
- * One pending optical window. ARM reserves, SHOT confirms actual emission.
- */
+/* One record per round shot. Events use the target millisecond clock. */
+#define MAX_SHOTS 99
+#define MATCH_MS 200u
+#define SETTLE_MS 450u
+static uint32_t shot_time[MAX_SHOTS+1], arrived[MAX_SHOTS+1], edges[MAX_SHOTS];
+static unsigned edge_count;
 static const uint16_t seconds[3]={60,45,30};
 static const uint8_t bullets[3]={20,12,8};
 static TargetView view;
-static uint32_t clock_ms, began, opened, last_send, last_heartbeat, last_rx;
+static uint32_t clock_ms, began, last_send, last_heartbeat, last_rx;
 static uint16_t current, completed;
-static bool pending, emitted, sensed, hit_event, result_pending, stop_acked, linked;
+static bool hit_event, result_pending, stop_acked, linked;
 static uint8_t frame[64], result[11];
 static unsigned used;
 static bool heartbeat_seen;
@@ -30,7 +33,7 @@ static bool send_frame(uint8_t kind,const uint8_t *payload,unsigned n)
 }
 static void finish(uint8_t reason)
 {
-    view.state=TARGET_FINISHED;view.reason=reason;pending=false;last_send=clock_ms-500u;stop_acked=false;
+    view.state=TARGET_FINISHED;view.reason=reason;last_send=clock_ms-500u;stop_acked=false;
 }
 static void conclude(bool hit)
 {
@@ -38,9 +41,9 @@ static void conclude(bool hit)
     if(hit) { view.score++;hit_event=true; }
     protocol_build_result(&m,view.session,current,hit,view.score);
     memcpy(result,&m,sizeof(m));result_pending=true;completed=current;
-    pending=false;last_send=clock_ms-500u;
+    last_send=clock_ms-500u;
     if(view.score>=view.goal) finish(1);
-    else if(!view.ammo) finish(2);
+    else if(!view.ammo && completed==view.shots) finish(2);
 }
 static void message(unsigned n)
 {
@@ -57,28 +60,17 @@ static void message(unsigned n)
         else if(ack==MSG_STOP && id==view.session) { stop_acked=true;last_rx=clock_ms; }
         return;
     }
-    if(n!=8 || u16(frame+4)!=view.session) return;
-    if(kind==MSG_ARM) {
+    if(kind!=MSG_SHOT || n!=10 || u16(frame+4)!=view.session)return;
+    {
         uint16_t id=u16(frame+6);
-        if(id==completed && completed) { result_pending=true;last_send=clock_ms-500u;return; }
-        if(view.state!=TARGET_RUNNING) return;
-        last_rx=clock_ms;
-        if(pending && id==current) {
-            if(!emitted) (void)send_frame(MSG_READY,frame+4,4);
-            return;
-        }
-        if(pending || result_pending || !view.ammo || id!=(uint16_t)(completed+1u)) return;
-        /* Open only after READY has been accepted by the transport queue. */
-        if(send_frame(MSG_READY,frame+4,4)) {
-            current=id;pending=true;emitted=false;sensed=false;opened=clock_ms;
-        }
-    } else if(kind==MSG_SHOT && pending && u16(frame+6)==current && view.state==TARGET_RUNNING) {
-        last_rx=clock_ms;
-        if(!emitted) { emitted=true;view.shots++;view.ammo--; }
-        if(sensed) conclude(true);
-    } else if(kind==MSG_SHOT && u16(frame+6)==completed && completed) {
-        result_pending=true;last_send=clock_ms-500u;last_rx=clock_ms;
+        if(id && id==completed){result_pending=true;last_send=clock_ms-500u;return;}
+        if(view.state!=TARGET_RUNNING || !view.ammo || id!=view.shots+1u || id>MAX_SHOTS)return;
+        shot_time[id]=clock_ms-u16(frame+8);
+        arrived[id]=last_rx=clock_ms;
+        view.shots++;
+        view.ammo--;
     }
+
 }
 void TargetNet_Byte(uint8_t b)
 {
@@ -92,7 +84,7 @@ void TargetNet_Init(uint32_t now)
 {
     heartbeat_seen=false;
     memset(&view,0,sizeof(view));view.goal=TARGET_HIT_GOAL;
-    current=completed=0;used=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=linked=false;
+    current=completed=0;used=0;edge_count=0;hit_event=result_pending=stop_acked=linked=false;
     clock_ms=last_rx=last_send=last_heartbeat=now;WifiLink_Init(now);
 }
 bool TargetNet_PeerReady(uint32_t now)
@@ -106,7 +98,7 @@ bool TargetNet_Start(uint8_t difficulty,uint32_t now)
     session=(uint16_t)(view.session+1u);if(!session)session=1;
     memset(&view,0,sizeof(view));view.session=session;view.goal=TARGET_HIT_GOAL;
     view.difficulty=difficulty;view.ammo=bullets[difficulty];view.state=TARGET_CONFIGURING;
-    current=completed=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=false;
+    current=completed=0;edge_count=0;hit_event=result_pending=stop_acked=false;
     clock_ms=began=last_rx=now;last_send=now-500u;return true;
 }
 void TargetNet_Poll(uint32_t now)
@@ -121,8 +113,24 @@ void TargetNet_Poll(uint32_t now)
         uint32_t elapsed=now-began;
         if(elapsed>=(uint32_t)seconds[view.difficulty]*1000u)finish(3);
         else if(now-last_rx>=5000u)finish(4);
-        else if(pending && now-opened>=1500u) {
-            if(emitted)conclude(false);else finish(4);
+        else if(!result_pending && completed<view.shots && now-arrived[completed+1u]>=SETTLE_MS){
+            unsigned e,j;
+            bool hit=false;
+            current=completed+1u;
+            for(e=0;e<edge_count;e++){
+                unsigned best=0;
+                uint32_t min_distance=MATCH_MS+1u;
+                for(j=current;j<=view.shots;j++){
+                    uint32_t delta=edges[e]-shot_time[j];
+                    uint32_t distance=delta<=0x7fffffffu?delta:0u-delta;
+                    if(distance<min_distance){min_distance=distance;best=j;}
+                }
+                if(best==current){
+                    edges[e--]=edges[--edge_count];
+                    hit=true;
+                }
+            }
+            conclude(hit);
         }
     } else if((view.state==TARGET_CONFIGURING || view.state==TARGET_RESETTING) && now-began>=10000u)finish(4);
     if(now-last_send>=500u) {
@@ -143,9 +151,12 @@ void TargetNet_Poll(uint32_t now)
 }
 void TargetNet_SensorHit(void)
 {
-    if(view.state==TARGET_RUNNING && pending && clock_ms-opened<1500u) {
-        sensed=true;if(emitted)conclude(true);
+    if(view.state!=TARGET_RUNNING)return;
+    if(edge_count==MAX_SHOTS){
+        memmove(edges,edges+1,(MAX_SHOTS-1u)*sizeof(edges[0]));
+        edge_count--;
     }
+    edges[edge_count++]=clock_ms;
 }
 bool TargetNet_TakeHit(void) { bool h=hit_event;hit_event=false;return h; }
 TargetView TargetNet_View(uint32_t now)

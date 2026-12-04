@@ -99,7 +99,10 @@ typedef struct {
     uint16_t seconds;
 } msg_config_t;
 
-typedef msg_arm_t msg_shot_t;
+typedef struct {
+    msg_header_t header;
+    uint16_t session_id, shot_id, age_ms;
+} msg_shot_t;
 
 #pragma pack(pop)
 

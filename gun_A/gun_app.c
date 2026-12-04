@@ -246,7 +246,7 @@ void GunApp_Update(uint32_t now_ms)
         (void)GunNet_RequestShot(now_ms);
     }
 
-    /* Fire once only after matching READY. */
+    /* Apply local feedback once for the accepted trigger. */
     if (GunNet_TakeFire() && Ammo_Fire()) {
 
         /* Start vibration */

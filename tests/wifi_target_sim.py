@@ -78,24 +78,13 @@ def main():
                             reset_acked = True
                         if ack_type == 7 and ack_id == args.session:
                             stop_acked = True
-                    elif kind == 0 and len(payload) == 4 and reset_acked and not stopped:
-                        session, sid = struct.unpack('<HH', payload)
+                    elif kind == 9 and len(payload) == 6 and reset_acked:
+                        session, sid, age = struct.unpack('<HHH', payload)
                         if session != args.session:
                             continue
                         if sid in cache:
                             conn.sendall(cache[sid])
-                        elif pending is None:
-                            conn.sendall(frame(1, payload))
-                            pending = (sid, None)
-                        elif pending[0] == sid:
-                            conn.sendall(frame(1, payload))
-                    elif kind == 9 and len(payload) == 4:
-                        session, sid = struct.unpack('<HH', payload)
-                        if session != args.session:
-                            continue
-                        if sid in cache:
-                            conn.sendall(cache[sid])
-                        elif pending and pending[0] == sid and pending[1] is None:
+                        elif pending is None and not stopped and sid == len(cache)+1:
                             pending = (sid, now+0.2)
 
 
