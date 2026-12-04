@@ -16,7 +16,11 @@ int main(void){unsigned i;uint8_t binary[]={0,10,13,0xaa,0xff};
  for(i=0;i<9;i++)text("\r\nOK\r\n");
  assert(strstr((char*)output,"AT+CIPAP=\"192.168.4.1\""));
 #else
- for(i=0;i<8;i++)text("\r\nOK\r\n");
+ for(i=0;i<6;i++)text("\r\nOK\r\n");
+ text("WIFI DISCONNECT\r\n");
+ text("WIFI CONNECTED\r\nWIFI GOT IP\r\nOK\r\n");
+ assert(strstr((char*)output,"AT+CIPSTART=\"TCP\""));
+ text("\r\nOK\r\n");
 #endif
 #ifdef TARGET_WIFI_SERVER
  assert(!WifiLink_Connected());assert(strstr((char*)output,"AT+CIPSERVER=1,8080"));
@@ -30,4 +34,13 @@ int main(void){unsigned i;uint8_t binary[]={0,10,13,0xaa,0xff};
  text("\r\nOK\r\n");assert(!WifiLink_Send(binary,sizeof(binary))); /* OK is not SEND OK */
  text(">");text("\r\nSEND OK\r\n");assert(WifiLink_Send(binary,sizeof(binary)));
  text("\r\nERROR\r\n");assert(!WifiLink_Connected());
+#ifndef TARGET_WIFI_SERVER
+ WifiLink_Init(0);WifiLink_Poll(2000);
+ for(i=0;i<6;i++)text("\r\nOK\r\n");
+ text("WIFI DISCONNECT\r\nFAIL\r\n");
+ assert(!WifiLink_Connected());
+ out_n=0;output[0]=0;
+ WifiLink_Poll(4000);
+ assert(strstr((char*)output,"AT\r\n"));
+#endif
  puts("AT transport test passed");return 0;}

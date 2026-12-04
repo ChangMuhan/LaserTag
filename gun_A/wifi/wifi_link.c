@@ -55,6 +55,9 @@ bool WifiLink_Send(const uint8_t *p,unsigned n)
 }
 static void response(void)
 {
+#ifndef TARGET_WIFI_SERVER
+    if(waiting && step==CONFIG_STEP && !strcmp(line,"WIFI DISCONNECT")) return;
+#endif
 #ifdef TARGET_WIFI_SERVER
     unsigned id; char extra;
     if(sscanf(line,"%u,CONNECT%c",&id,&extra)==1 && strstr(line,",CONNECT") && step>=CONNECT_STEP) {
