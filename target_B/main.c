@@ -16,13 +16,18 @@
 #include <string.h>
 
 
-/* Original geometric wolf badge, 61 x 61 display region. */
+#define BADGE_X 34
+#define BADGE_Y 70
+#define BADGE_SIZE 61
+
+/* Compose the wolf and arcs before writing the badge's display window. */
 static void DrawHitBadge(uint32_t stage)
 {
+    static uint16_t pixels[BADGE_SIZE * BADGE_SIZE];
     static const uint16_t colors[] = {
         0x0000, 0x73AE, 0x2108, 0x8410, 0xBDF7, 0xD39F, 0x39E7
     };
-    int x, y, dx, dy, radius, side, shade, previous, start;
+    int x, y, dx, dy, radius, side, shade;
 
     /* Arc directions, clockwise from the top, in fixed-point units. */
     static const int directions[6][6][2] = {
@@ -36,63 +41,48 @@ static void DrawHitBadge(uint32_t stage)
     int arc, dot;
 
     for (y = -30; y <= 30; ++y) {
-        previous = 0;
-        start = -30;
-        for (x = -30; x <= 31; ++x) {
+        for (x = -30; x <= 30; ++x) {
             radius = x*x + y*y;
-            shade = 0;
-            if (x <= 30 && radius >= 676 && radius <= 900) {
+            int index = (y + 30) * BADGE_SIZE + x + 30;
+            pixels[index] = ST7735_BLACK;
+            if (radius >= 676 && radius <= 900) {
                 for (arc = 0; arc < (int)stage; ++arc) {
                     dot = x*directions[stage-1][arc][0] +
                           y*directions[stage-1][arc][1];
                     if (dot > 0 && dot*dot >= radius*9200) {
-                        shade = 1;
+                        pixels[index] = 0xB35F;
                         break;
                     }
                 }
-            }
-            if (shade != previous) {
-                if (previous)
-                    ST7735_FillRect(64 + start, 100 + y, x - start, 1, 0xB35F);
-                previous = shade;
-                start = x;
             }
         }
     }
 
     for (y = 0; y < 48; ++y) {
-        previous = 0;
-        start = 0;
-        for (x = 0; x <= 48; ++x) {
+        for (x = 0; x < 48; ++x) {
             shade = 0;
-            if (x < 48) {
-                dx = x - 24;
-                dy = y - 24;
-                radius = dx * dx + dy * dy;
-                side = dx < 0 ? -dx : dx;
-                if (radius <= 484) shade = radius >= 400 ? 1 : 2;
-                if (y >= 9 && y < 20 && side >= 8 + (20-y)/3 &&
-                    side <= 16 - (20-y)/4) shade = 3;
-                if (y >= 18 && y <= 29 && side <= 16-(23-y>0 ? (23-y)/2 : 0))
-                    shade = dx < 0 ? 4 : 3;
-                if (y > 29 && y <= 39 && side <= 40-y)
-                    shade = side <= 4 ? 4 : 3;
-                if (y >= 23 && y <= 26 && side >= 5 && side <= 12 &&
-                    y-23 <= (13-side)/2) shade = 5;
-                if (y >= 29 && y <= 31 && side <= 3) shade = 6;
-            }
-            if (shade != previous || x == 48) {
-                if (previous)
-                    ST7735_FillRect(40 + start, 76 + y, x - start, 1,
-                                    colors[previous]);
-                previous = shade;
-                start = x;
-            }
+            dx = x - 24;
+            dy = y - 24;
+            radius = dx * dx + dy * dy;
+            side = dx < 0 ? -dx : dx;
+            if (radius <= 484) shade = radius >= 400 ? 1 : 2;
+            if (y >= 9 && y < 20 && side >= 8 + (20-y)/3 &&
+                side <= 16 - (20-y)/4) shade = 3;
+            if (y >= 18 && y <= 29 && side <= 16-(23-y>0 ? (23-y)/2 : 0))
+                shade = dx < 0 ? 4 : 3;
+            if (y > 29 && y <= 39 && side <= 40-y)
+                shade = side <= 4 ? 4 : 3;
+            if (y >= 23 && y <= 26 && side >= 5 && side <= 12 &&
+                y-23 <= (13-side)/2) shade = 5;
+            if (y >= 29 && y <= 31 && side <= 3) shade = 6;
+            if (shade)
+                pixels[(y + 6) * BADGE_SIZE + x + 6] = colors[shade];
         }
     }
+    ST7735_DrawBitmap(BADGE_X, BADGE_Y, BADGE_SIZE, BADGE_SIZE, pixels);
 }
 
-static void DrawScore(uint32_t score, uint16_t color)
+static void DrawMainNumber(uint32_t score)
 {
     static uint16_t previousWidth;
     uint8_t digits[10];
@@ -116,7 +106,7 @@ static void DrawScore(uint32_t score, uint16_t color)
 
     x = (128U - width) / 2U;
     while (count != 0U) {
-        ST7735_DrawChar(x, 16, digits[--count], color, ST7735_BLACK, size);
+        ST7735_DrawChar(x, 16, digits[--count], ST7735_WHITE, ST7735_BLACK, size);
         x += 6U * size;
     }
 }
@@ -133,54 +123,87 @@ static void small_text(unsigned row,unsigned y,const char *text)
 }
 int main(void)
 {
-    uint32_t now, feedback_at=0, display_at=0;
-    uint16_t old_score=65535,old_session=0;
-    uint8_t difficulty=0;
-    bool feedback=false;
+    uint32_t now, feedback_at=0, display_at=0, sensor_at=0;
+    uint32_t displayed_number = UINT32_MAX;
+    uint16_t old_session = 0;
+    bool feedback = false, badgeVisible = false;
     char text[22];
-    static const char *levels[]={"EASY","NORMAL","HARD"};
-    static const char *states[]={"SELECT THEN CONFIRM","CONNECTING GAME","WAIT GUN ACK","PLAY","GAME OVER"};
+    static const char *setup_states[]={"WAIT START","CONNECTING GAME","WAIT GUN ACK"};
     SysCtlClockSet(SYSCTL_SYSDIV_5|SYSCTL_USE_PLL|SYSCTL_OSC_MAIN|SYSCTL_XTAL_16MHZ);
     SysTickPeriodSet(SysCtlClockGet()/1000u);SysTickIntRegister(tick);SysTickIntEnable();SysTickEnable();IntMasterEnable();
-    UART_Init();Photoresistor_Init();Photoresistor_Calibrate();ST7735_Init();DFPlayer_Init();
+    UART_Init();Photoresistor_Init();ST7735_Init();DFPlayer_Init();
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);
     while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF)){}
     GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE,GPIO_PIN_2);GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);
     SysCtlDelay(SysCtlClockGet()/3u);DFPlayer_SetVolume(20);
-    Controls_Init();ST7735_FillScreen(ST7735_BLACK);TargetNet_Init(milliseconds);
+    Controls_Init();TargetNet_Init(milliseconds);
     while(1) {
-        unsigned buttons;TargetView v;
-        now=milliseconds;TargetNet_Poll(now);buttons=Controls_Poll(now);v=TargetNet_View(now);
-        if(v.state==TARGET_IDLE||v.state==TARGET_FINISHED) {
-            if(buttons&1u)difficulty=(uint8_t)((difficulty+2u)%3u);
-            if(buttons&2u)difficulty=(uint8_t)((difficulty+1u)%3u);
-            if(buttons&4u)(void)TargetNet_Start(difficulty,now);
-        }
+        TargetView v;
+        bool start_pressed, hit;
+        uint32_t seconds_left, main_number;
+        now=milliseconds;TargetNet_Poll(now);start_pressed=Controls_Poll(now);v=TargetNet_View(now);
+        if (start_pressed && (v.state == TARGET_IDLE || v.state == TARGET_FINISHED))
+            (void)TargetNet_Start(0u, now);  // Default round: 60 seconds, 20 shots.
         /* Always sample to rearm optical edge detector even outside a shot. */
-        if(Photoresistor_IsHit())TargetNet_SensorHit();
+        if (now - sensor_at >= 1u) {
+            sensor_at = now;
+            if (Photoresistor_CountHits() != 0u)
+                TargetNet_SensorHit();
+        }
         v=TargetNet_View(now);
-        if(v.session!=old_session){old_session=v.session;feedback=false;ST7735_FillRect(34,70,61,61,ST7735_BLACK);GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);}
-        if(TargetNet_TakeHit()) {
+        if (v.session != old_session) {
+            old_session = v.session;
+            feedback = false;
+            badgeVisible = false;
+            ST7735_FillRect(BADGE_X, BADGE_Y, BADGE_SIZE, BADGE_SIZE, ST7735_BLACK);
+            GPIOPinWrite(GPIO_PORTF_BASE, GPIO_PIN_2, 0);
+        }
+        hit = TargetNet_TakeHit();
+        if(hit) {
             uint32_t track=((v.score-1u)%6u)+1u;
             DrawHitBadge(track);DFPlayer_PlayTrack((uint16_t)track);
             GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,GPIO_PIN_2);
-            feedback=true;feedback_at=now;DrawScore(v.score,ST7735_RED);
+            feedback = true;
+            badgeVisible = true;
+            feedback_at = now;
         }
         if(feedback && now-feedback_at>=200u) {
-            feedback=false;ST7735_FillRect(34,70,61,61,ST7735_BLACK);
-            GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);DrawScore(v.score,ST7735_WHITE);
+            feedback = false;
+            GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);
         }
-        if(v.score!=old_score){old_score=v.score;DrawScore(v.score,feedback?ST7735_RED:ST7735_WHITE);}
+        if (badgeVisible && now - feedback_at >= 1000u) {
+            badgeVisible = false;
+            ST7735_FillRect(BADGE_X, BADGE_Y, BADGE_SIZE, BADGE_SIZE, ST7735_BLACK);
+        }
+        seconds_left = (v.remaining_ms + 999u) / 1000u;
+        main_number = UINT32_MAX;
+        if (v.state == TARGET_FINISHED)
+            main_number = v.score;
+        else if (v.state == TARGET_RUNNING)
+            main_number = seconds_left;
+        if (main_number != displayed_number) {
+            if (main_number == UINT32_MAX)
+                ST7735_FillRect(0, 16, 128, 40, ST7735_BLACK);
+            else
+                DrawMainNumber(main_number);
+            displayed_number = main_number;
+        }
         if(now-display_at>=200u){
             display_at=now;
-            snprintf(text,sizeof(text),"LEVEL %s",levels[difficulty]);small_text(0,0,text);
-            snprintf(text,sizeof(text),"TIME %lu AMMO %u",(unsigned long)((v.remaining_ms+999u)/1000u),(unsigned)v.ammo);small_text(1,58,text);
-            if(v.shots)snprintf(text,sizeof(text),"ACC %u%% %u/%u",(unsigned)(100u*v.score/v.shots),(unsigned)v.score,(unsigned)v.shots);
-            else { snprintf(text,sizeof(text),"ACC -- 0/0"); }
-            small_text(2,134,text);
-            if(v.state==TARGET_FINISHED)snprintf(text,sizeof(text),"END %u CONFIRM RETRY",(unsigned)v.reason);
-            else { snprintf(text,sizeof(text),"%s",states[v.state]); }
-            small_text(3,145,text);
+            if (v.state == TARGET_RUNNING) {
+                small_text(0, 0, "TIME (SEC)");
+                snprintf(text, sizeof(text), "SCORE %u", (unsigned)v.score);
+                small_text(1, 58, text);
+                small_text(2, 145, "");
+            } else if (v.state == TARGET_FINISHED) {
+                small_text(0, 0, "FINAL SCORE");
+                small_text(1, 58, "");
+                small_text(2, 145, "PRESS START");
+            } else {
+                small_text(0, 0, setup_states[v.state]);
+                small_text(1, 58, "");
+                small_text(2, 145, "");
+            }
         }
     }
 }

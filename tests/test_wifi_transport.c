@@ -15,6 +15,8 @@ int main(void){unsigned i;uint8_t binary[]={0,10,13,0xaa,0xff};
  #ifdef TARGET_WIFI_SERVER
  for(i=0;i<9;i++)text("\r\nOK\r\n");
  assert(strstr((char*)output,"AT+CIPAP=\"192.168.4.1\""));
+ assert(strstr((char*)output,"AT+CIPMODE=0") && strstr((char*)output,"AT+CIPMUX=1"));
+ assert(strstr((char*)output,"AT+CIPMODE=0") < strstr((char*)output,"AT+CIPMUX=1"));
 #else
  for(i=0;i<6;i++)text("\r\nOK\r\n");
  text("WIFI DISCONNECT\r\n");

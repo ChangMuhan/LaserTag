@@ -11,8 +11,8 @@ static uint8_t tx[64];
 #ifdef TARGET_WIFI_SERVER
 static unsigned client_id;
 static const char *commands[] = {
-    "AT\r\n", "ATE0\r\n", "AT+CWMODE=2\r\n", "AT+CIPMUX=1\r\n",
-    "AT+CIPMODE=0\r\n", "AT+CIPDINFO=0\r\n",
+    "AT\r\n", "ATE0\r\n", "AT+CWMODE=2\r\n", "AT+CIPMODE=0\r\n",
+    "AT+CIPMUX=1\r\n", "AT+CIPDINFO=0\r\n",
     "AT+CIPAP=\"" GUN_WIFI_IP "\"\r\n"
 };
 #else
