@@ -9,6 +9,7 @@ void WifiIO_Write(const uint8_t *data,unsigned len);
 void WifiLink_Init(uint32_t now);
 void WifiLink_Poll(uint32_t now);
 bool WifiLink_Connected(void);
+bool WifiLink_ServerReady(void); /* target only */
 bool WifiLink_Send(const uint8_t *data,unsigned len);
 void GunNet_Byte(uint8_t byte);
 #endif

@@ -7,24 +7,33 @@
 #include "driverlib/adc.h"
 #include "photoresistor.h"
 
-#define SENSOR_COUNT 3U
-#define ADC_SEQUENCE 2U
+#define ADC_SEQUENCE 0U
+#define ADC_FIFO_DEPTH 8U
 
 #define HIT_THRESHOLD 650U
 #define HIT_SAMPLES 5U
 #define RELEASE_SAMPLES 250U
 
+static const uint32_t sensor_channels[] = {
+    ADC_CTL_CH10, /* 1: PB4 / AIN10 */
+    ADC_CTL_CH11, /* 2: PB5 / AIN11 */
+    ADC_CTL_CH7,  /* 3: PD0 / AIN7 */
+    ADC_CTL_CH2,  /* 4: PE1 / AIN2 */
+    ADC_CTL_CH1,  /* 5: PE2 / AIN1 */
+    ADC_CTL_CH0,  /* 6: PE3 / AIN0 */
+};
+#define SENSOR_COUNT (sizeof(sensor_channels) / sizeof(sensor_channels[0]))
+
 static bool armed[SENSOR_COUNT];
 static uint32_t hit_count[SENSOR_COUNT];
 static uint32_t release_count[SENSOR_COUNT];
 
-// 依次采样 PB4、PB5、PD0。
-static void adc_read(uint32_t samples[4])
+static int32_t adc_read(uint32_t samples[ADC_FIFO_DEPTH])
 {
     ADCIntClear(ADC0_BASE, ADC_SEQUENCE);
     ADCProcessorTrigger(ADC0_BASE, ADC_SEQUENCE);
     while (!ADCIntStatus(ADC0_BASE, ADC_SEQUENCE, false)) {}
-    ADCSequenceDataGet(ADC0_BASE, ADC_SEQUENCE, samples);
+    return ADCSequenceDataGet(ADC0_BASE, ADC_SEQUENCE, samples);
 }
 
 void Photoresistor_Init(void)
@@ -34,31 +43,33 @@ void Photoresistor_Init(void)
     SysCtlPeripheralEnable(SYSCTL_PERIPH_ADC0);
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOB);
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOD);
+    SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOE);
     while (!SysCtlPeripheralReady(SYSCTL_PERIPH_ADC0) ||
            !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOB) ||
-           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOD)) {}
+           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOD) ||
+           !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOE)) {}
 
     GPIOPinTypeADC(GPIO_PORTB_BASE, GPIO_PIN_4 | GPIO_PIN_5);
     GPIOPinTypeADC(GPIO_PORTD_BASE, GPIO_PIN_0);
+    GPIOPinTypeADC(GPIO_PORTE_BASE, GPIO_PIN_1 | GPIO_PIN_2 | GPIO_PIN_3);
     ADCSequenceDisable(ADC0_BASE, ADC_SEQUENCE);
     ADCSequenceConfigure(ADC0_BASE, ADC_SEQUENCE, ADC_TRIGGER_PROCESSOR, 0);
-    ADCSequenceStepConfigure(ADC0_BASE, ADC_SEQUENCE, 0, ADC_CTL_CH10);
-    ADCSequenceStepConfigure(ADC0_BASE, ADC_SEQUENCE, 1, ADC_CTL_CH11);
-    ADCSequenceStepConfigure(ADC0_BASE, ADC_SEQUENCE, 2,
-                             ADC_CTL_CH7 | ADC_CTL_IE | ADC_CTL_END);
-    ADCSequenceEnable(ADC0_BASE, ADC_SEQUENCE);
     for (i = 0; i < SENSOR_COUNT; ++i) {
+        uint32_t control = sensor_channels[i];
+        if (i == SENSOR_COUNT - 1u)
+            control |= ADC_CTL_IE | ADC_CTL_END;
+        ADCSequenceStepConfigure(ADC0_BASE, ADC_SEQUENCE, i, control);
         armed[i] = true;
         hit_count[i] = 0;
         release_count[i] = 0;
     }
+    ADCSequenceEnable(ADC0_BASE, ADC_SEQUENCE);
 }
 
 uint32_t Photoresistor_Read(void)
 {
-    uint32_t samples[4];
-    adc_read(samples);
-    return samples[0];
+    uint32_t samples[ADC_FIFO_DEPTH];
+    return adc_read(samples) > 0 ? samples[0] : 0u;
 }
 
 uint32_t Photoresistor_GetThreshold(void)
@@ -68,11 +79,12 @@ uint32_t Photoresistor_GetThreshold(void)
 
 uint32_t Photoresistor_CountHits(void)
 {
-    uint32_t samples[4];
+    uint32_t samples[ADC_FIFO_DEPTH];
     uint32_t i;
     uint32_t hits = 0;
 
-    adc_read(samples);
+    if (adc_read(samples) != (int32_t)SENSOR_COUNT)
+        return 0u;
     for (i = 0; i < SENSOR_COUNT; ++i) {
         if (samples[i] < HIT_THRESHOLD) {
             release_count[i] = 0;

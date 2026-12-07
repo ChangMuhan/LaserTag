@@ -2,19 +2,37 @@
 #include "wifi_link.h"
 #include "protocol.h"
 #include <string.h>
+#ifdef PART_TM4C123GH6PM
+#include "driverlib/sysctl.h"
+#endif
 /* CONFIG=8: session:u16, ammo:u8, seconds:u16. SHOT=9: session:u16, shot:u16.
  * One pending optical window. ARM reserves, SHOT confirms actual emission.
  */
 static const uint16_t seconds[3]={60,45,30};
 static const uint8_t bullets[3]={10,12,8};
 static TargetView view;
+/* Keep the last issued round across the board's external RESET. Store both
+ * halves in one aligned word before CONFIG can reach the gun. */
+#ifdef __TI_COMPILER_VERSION__
+#pragma NOINIT(session_record)
+#endif
+static volatile uint32_t session_record;
 static uint32_t clock_ms, began, opened, last_send, last_heartbeat, last_rx;
 static uint16_t current, completed;
 static bool pending, emitted, sensed, hit_event, result_pending, stop_acked, linked;
+static bool config_session_checked;
 static uint8_t frame[64], result[11];
 static unsigned used;
 static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0]|((uint16_t)p[1]<<8)); }
 static void put16(uint8_t *p,uint16_t v) { p[0]=(uint8_t)v; p[1]=(uint8_t)(v>>8); }
+static void advance_session(void)
+{
+    uint16_t session = (uint16_t)(view.session + 1u);
+    if (!session)
+        session = 1;
+    view.session = session;
+    session_record = ((uint32_t)(uint16_t)~session << 16) | session;
+}
 static void seal(uint8_t *p,unsigned n)
 {
     unsigned i; uint8_t sum=0;
@@ -37,7 +55,8 @@ static void conclude(bool hit)
     protocol_build_result(&m,view.session,current,hit,view.score);
     memcpy(result,&m,sizeof(m));result_pending=true;completed=current;
     pending=false;last_send=clock_ms-500u;
-    if(!view.ammo) finish(2);
+    if(view.score>=view.goal) finish(1);
+    else if(!view.ammo) finish(2);
 }
 static void message(unsigned n)
 {
@@ -47,7 +66,15 @@ static void message(unsigned n)
     if(kind==MSG_ACK && n==7) {
         uint16_t id=u16(frame+5);uint8_t ack=frame[4];
         if(ack==MSG_CONFIG && id==view.session && view.state==TARGET_CONFIGURING) {
-            view.state=TARGET_RESETTING;last_send=clock_ms-500u;last_rx=clock_ms;
+            /* Legacy guns ACK CONFIG for their current session too, but
+             * RESET activates a round only when its session is newer. */
+            if (!config_session_checked) {
+                config_session_checked = true;
+                advance_session();
+            } else {
+                view.state = TARGET_RESETTING;
+            }
+            last_send=clock_ms-500u;last_rx=clock_ms;
         } else if(ack==MSG_RESET && id==view.session && view.state==TARGET_RESETTING) {
             view.state=TARGET_RUNNING;began=clock_ms;last_rx=clock_ms;
         } else if(ack==MSG_RESULT && id==completed) { result_pending=false;last_rx=clock_ms; }
@@ -87,18 +114,34 @@ void TargetNet_Byte(uint8_t b)
 }
 void TargetNet_Init(uint32_t now)
 {
-    memset(&view,0,sizeof(view));
+    uint32_t record = session_record;
+#ifdef PART_TM4C123GH6PM
+    uint32_t cause = SysCtlResetCauseGet();
+    SysCtlResetCauseClear(cause);
+    if (cause & (SYSCTL_CAUSE_POR | SYSCTL_CAUSE_BOR)) {
+        session_record = 0;
+        record = 0;
+    }
+#endif
+    memset(&view,0,sizeof(view));view.goal=TARGET_HIT_GOAL;
+    if ((uint16_t)(record >> 16) == (uint16_t)~record)
+        view.session = (uint16_t)record;
     current=completed=0;used=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=linked=false;
     clock_ms=last_rx=last_send=last_heartbeat=now;WifiLink_Init(now);
 }
+void TargetNet_ClearRound(void)
+{
+    uint16_t session = view.session;
+    memset(&view,0,sizeof(view));view.session=session;view.goal=TARGET_HIT_GOAL;
+    current=completed=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=false;
+}
 bool TargetNet_Start(uint8_t difficulty,uint32_t now)
 {
-    uint16_t session;
-    if(difficulty>2 || !WifiLink_Connected())return false;
-    session=(uint16_t)(view.session+1u);if(!session)session=1;
-    memset(&view,0,sizeof(view));view.session=session;
+    if(difficulty>2 || !WifiLink_Connected() || (view.state!=TARGET_IDLE && view.state!=TARGET_FINISHED))return false;
+    TargetNet_ClearRound();
+    advance_session();
+    config_session_checked = false;
     view.difficulty=difficulty;view.ammo=bullets[difficulty];view.state=TARGET_CONFIGURING;
-    current=completed=0;pending=emitted=sensed=hit_event=result_pending=stop_acked=false;
     clock_ms=began=last_rx=now;last_send=now-500u;return true;
 }
 void TargetNet_Poll(uint32_t now)

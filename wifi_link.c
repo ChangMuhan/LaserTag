@@ -17,6 +17,7 @@ static char line[160];
 static uint8_t tx[64];
 #ifdef TARGET_WIFI_SERVER
 static unsigned client_id;
+static bool server_ready;
 enum { RESET_ESP_STEP = 1, STOP_SERVER_STEP = 4, SINGLE_CONNECTION_STEP = 5 };
 static const char *commands[] = {
     "AT\r\n", "AT+RST\r\n", "ATE0\r\n", "AT+CWMODE=2\r\n",
@@ -38,6 +39,9 @@ enum { CONFIG_STEP=sizeof(commands)/sizeof(commands[0]),
 static void failed(void)
 {
     connected=false; waiting=false; step=0; txlen=remaining=used=0;
+#ifdef TARGET_WIFI_SERVER
+    server_ready = false;
+#endif
     retry_at=clock_ms+2000u;
 }
 static void send_command(const char *s)
@@ -50,6 +54,9 @@ void WifiLink_Init(uint32_t now)
     WifiIO_Init(); clock_ms=now; failed();
 }
 bool WifiLink_Connected(void) { return connected; }
+#ifdef TARGET_WIFI_SERVER
+bool WifiLink_ServerReady(void) { return server_ready; }
+#endif
 bool WifiLink_Send(const uint8_t *p,unsigned n)
 {
     char cmd[40];
@@ -112,6 +119,10 @@ static void response(void)
        !strcmp(line,"SEND FAIL") || !strncmp(line,"busy",4)) { failed(); return; }
     if(waiting && step<IDLE_STEP && !strcmp(line,"OK")) {
         waiting=false; step++;
+#ifdef TARGET_WIFI_SERVER
+        if (step == IDLE_STEP)
+            server_ready = true;
+#endif
 #ifdef LOG_ESP_REPLIES
         if (step == IDLE_STEP)
             UART_Send("[MCU] TCP SERVER READY\r\n");

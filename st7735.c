@@ -24,6 +24,7 @@
 
 #define TFT_WIDTH  128
 #define TFT_HEIGHT 160
+#define TFT_SPI_HZ 2000000u
 
 #define CS_LOW()   GPIOPinWrite(TFT_CS_PORT, TFT_CS_PIN, 0)
 #define CS_HIGH()  GPIOPinWrite(TFT_CS_PORT, TFT_CS_PIN, TFT_CS_PIN)
@@ -53,86 +54,79 @@ static void ssi_send(uint8_t data)
     while (SSIBusy(SSI0_BASE)) {}
 }
 
-static void write_cmd(uint8_t cmd)
+static void begin_command(uint8_t cmd)
 {
     DC_LOW();
     CS_LOW();
     ssi_send(cmd);
+}
+
+static void write_cmd(uint8_t cmd)
+{
+    begin_command(cmd);
     CS_HIGH();
 }
 
-static void write_data(uint8_t data)
+static void write_register(uint8_t cmd, const uint8_t *data, unsigned count)
 {
+    unsigned i;
+    begin_command(cmd);
     DC_HIGH();
-    CS_LOW();
-    ssi_send(data);
+    for (i = 0; i < count; ++i)
+        ssi_send(data[i]);
     CS_HIGH();
 }
 
-// 设置像素写入窗口，并以 RAMWR 结束（后续都是像素数据）
-static void set_addr_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
+/* Leave CS asserted from RAMWR through the last pixel byte. */
+static void begin_pixels(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
 {
-    write_cmd(0x2A);  // CASET
-    write_data(0x00); write_data(x0); write_data(0x00); write_data(x1);
-    write_cmd(0x2B);  // RASET
-    write_data(0x00); write_data(y0); write_data(0x00); write_data(y1);
-    write_cmd(0x2C);  // RAMWR
+    const uint8_t columns[] = {x0 >> 8, x0 & 0xffu, x1 >> 8, x1 & 0xffu};
+    const uint8_t rows[] = {y0 >> 8, y0 & 0xffu, y1 >> 8, y1 & 0xffu};
+    write_register(0x2A, columns, sizeof(columns));
+    write_register(0x2B, rows, sizeof(rows));
+    begin_command(0x2C);
+    DC_HIGH();
 }
 
 static void init_display(void)
 {
-    int i;
+    static const struct {
+        uint8_t command, length, data[6];
+    } settings[] = {
+        {0xB1, 3, {0x01, 0x2C, 0x2D}},             /* FRMCTR1 */
+        {0xB2, 3, {0x01, 0x2C, 0x2D}},             /* FRMCTR2 */
+        {0xB3, 6, {0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D}},
+        {0xB4, 1, {0x07}},                         /* INVCTR */
+        {0xC0, 3, {0xA2, 0x02, 0x84}},             /* PWCTR1 */
+        {0xC1, 1, {0xC5}},
+        {0xC2, 2, {0x0A, 0x00}},
+        {0xC3, 2, {0x8A, 0x2A}},
+        {0xC4, 2, {0x8A, 0xEE}},                    /* PWCTR5 */
+        {0xC5, 1, {0x0E}},                         /* VMCTR1 */
+    };
+    const uint8_t orientation = 0xC0;
+    const uint8_t rgb565 = 0x05;
+    unsigned i;
     // ---- 初始化序列（ST7735R，128x160）----
     write_cmd(0x01);              // SWRESET
     delay_ms(150);
     write_cmd(0x11);              // SLPOUT
     delay_ms(500);
 
-    write_cmd(0xB1);              // FRMCTR1
-    write_data(0x01); write_data(0x2C); write_data(0x2D);
-    write_cmd(0xB2);              // FRMCTR2
-    write_data(0x01); write_data(0x2C); write_data(0x2D);
-    write_cmd(0xB3);              // FRMCTR3
-    write_data(0x01); write_data(0x2C); write_data(0x2D);
-    write_data(0x01); write_data(0x2C); write_data(0x2D);
-    write_cmd(0xB4);              // INVCTR
-    write_data(0x07);
-
-    write_cmd(0xC0);              // PWCTR1
-    write_data(0xA2); write_data(0x02); write_data(0x84);
-    write_cmd(0xC1);              // PWCTR2
-    write_data(0xC5);
-    write_cmd(0xC2);              // PWCTR3
-    write_data(0x0A); write_data(0x00);
-    write_cmd(0xC3);              // PWCTR4
-    write_data(0x8A); write_data(0x2A);
-    write_cmd(0xC4);              // PWCTR5
-    write_data(0x8A); write_data(0xEE);
-    write_cmd(0xC5);              // VMCTR1
-    write_data(0x0E);
-
-    write_cmd(0xE0);              // GMCTRP1
-    for (i = 0; i < 16; i++) write_data(gamma_pos[i]);
-    write_cmd(0xE1);              // GMCTRN1
-    for (i = 0; i < 16; i++) write_data(gamma_neg[i]);
+    for (i = 0; i < sizeof(settings) / sizeof(settings[0]); ++i)
+        write_register(settings[i].command, settings[i].data, settings[i].length);
+    write_register(0xE0, gamma_pos, sizeof(gamma_pos));
+    write_register(0xE1, gamma_neg, sizeof(gamma_neg));
 
     write_cmd(0x20);              // INVOFF（若颜色反了改成 0x21 INVON）
-    write_cmd(0x36);              // MADCTL（旋转方向）
-    write_data(0xC0);             // 清 BGR 位，纠正红蓝反色
-    write_cmd(0x3A);              // COLMOD 16bit
-    write_data(0x05);
-
-    write_cmd(0x2A);              // CASET 0..127
-    write_data(0x00); write_data(0x00); write_data(0x00); write_data(0x7F);
-    write_cmd(0x2B);              // RASET 0..159
-    write_data(0x00); write_data(0x00); write_data(0x00); write_data(0x9F);
+    write_register(0x36, &orientation, 1); /* MADCTL */
+    write_register(0x3A, &rgb565, 1);       /* COLMOD */
 
     write_cmd(0x13);              // NORON
     delay_ms(10);
+    ST7735_FillScreen(ST7735_BLACK);
     write_cmd(0x29);              // DISPON
     delay_ms(100);
-
-    ST7735_FillScreen(ST7735_BLACK);
 }
 
 void ST7735_Init(void)
@@ -144,20 +138,18 @@ void ST7735_Init(void)
            !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOA) ||
            !SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOB)) {}
 
-    GPIOPinTypeGPIOOutput(TFT_CS_PORT, TFT_CS_PIN | TFT_DC_PIN | TFT_RST_PIN);
     CS_HIGH();
     DC_HIGH();
+    RST_LOW();
+    GPIOPinTypeGPIOOutput(TFT_CS_PORT, TFT_CS_PIN | TFT_DC_PIN | TFT_RST_PIN);
     GPIOPinConfigure(GPIO_PA2_SSI0CLK);
     GPIOPinConfigure(GPIO_PA5_SSI0TX);
     GPIOPinTypeSSI(GPIO_PORTA_BASE, GPIO_PIN_5 | GPIO_PIN_2);
     SSIConfigSetExpClk(SSI0_BASE, SysCtlClockGet(),
-                      SSI_FRF_MOTO_MODE_0, SSI_MODE_MASTER, 4000000, 8);
+                      SSI_FRF_MOTO_MODE_0, SSI_MODE_MASTER, TFT_SPI_HZ, 8);
     SSIEnable(SSI0_BASE);
 
-    RST_HIGH();
-    delay_ms(10);
-    RST_LOW();
-    delay_ms(10);
+    delay_ms(20);
     RST_HIGH();
     delay_ms(120);
 
@@ -171,9 +163,7 @@ void ST7735_FillRect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t co
     uint32_t i;
     uint32_t n = (uint32_t)w * h;
 
-    set_addr_window(x, y, x + w - 1, y + h - 1);
-    DC_HIGH();
-    CS_LOW();
+    begin_pixels(x, y, x + w - 1, y + h - 1);
     for (i = 0; i < n; i++)
     {
         SSIDataPut(SSI0_BASE, hi);
@@ -189,9 +179,7 @@ void ST7735_DrawBitmap(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     uint32_t i;
     uint32_t count = (uint32_t)w * h;
 
-    set_addr_window(x, y, x + w - 1, y + h - 1);
-    DC_HIGH();
-    CS_LOW();
+    begin_pixels(x, y, x + w - 1, y + h - 1);
     for (i = 0; i < count; ++i)
     {
         SSIDataPut(SSI0_BASE, (uint8_t)(pixels[i] >> 8));

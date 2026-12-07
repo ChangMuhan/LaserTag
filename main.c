@@ -9,7 +9,7 @@
 #include "uart.h"
 #include "dfplayer.h"
 #include "target_net.h"
-#include "controls.h"
+#include "wifi_link.h"
 #include "driverlib/systick.h"
 #include "driverlib/interrupt.h"
 #include <stdio.h>
@@ -19,6 +19,8 @@
 #define BADGE_X 34
 #define BADGE_Y 70
 #define BADGE_SIZE 61
+#define LCD_STARTUP_WAIT_MS 6000u
+#define RESET_BUTTON_DEBOUNCE_MS 30u
 
 /* Compose the wolf and arcs before writing the badge's display window. */
 static void DrawHitBadge(uint32_t stage)
@@ -113,6 +115,26 @@ static void DrawMainNumber(uint32_t score)
 
 static volatile uint32_t milliseconds;
 static void tick(void) { milliseconds++; }
+
+static bool reset_button_pressed(uint32_t now)
+{
+    /* Require a stable release after boot, even if PF4 is still held down. */
+    static bool last_pressed = true;
+    static bool stable_pressed = true;
+    static uint32_t changed_at;
+    bool pressed = GPIOPinRead(GPIO_PORTF_BASE, GPIO_PIN_4) == 0;
+
+    if (pressed != last_pressed) {
+        last_pressed = pressed;
+        changed_at = now;
+    }
+    if (pressed == stable_pressed || now - changed_at < RESET_BUTTON_DEBOUNCE_MS)
+        return false;
+
+    stable_pressed = pressed;
+    return pressed;
+}
+
 static void small_text(unsigned row,unsigned y,const char *text)
 {
     static char previous[5][22];unsigned i;
@@ -124,35 +146,53 @@ static void small_text(unsigned row,unsigned y,const char *text)
 int main(void)
 {
     uint32_t now, feedback_at=0, display_at=0, sensor_at=0;
+    uint32_t wifi_started_at;
     uint32_t displayed_number = UINT32_MAX;
     uint16_t old_session = 0;
     bool feedback = false, badgeVisible = false;
-    bool round_requested = true;
+    bool first_round_pending = true;
     char text[22];
     static const char *setup_states[]={"WAIT FOR GUN","CONNECTING GAME","WAIT GUN ACK"};
     SysCtlClockSet(SYSCTL_SYSDIV_5|SYSCTL_USE_PLL|SYSCTL_OSC_MAIN|SYSCTL_XTAL_16MHZ);
     SysTickPeriodSet(SysCtlClockGet()/1000u);SysTickIntRegister(tick);SysTickIntEnable();SysTickEnable();IntMasterEnable();
-    UART_Init();Photoresistor_Init();ST7735_Init();DFPlayer_Init();
+    UART_Init();
+    UART_Send("[MCU] TARGET BOOT\r\n");
+    Photoresistor_Init();DFPlayer_Init();
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);
     while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF)){}
     GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE,GPIO_PIN_2);GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);
+    GPIOPinTypeGPIOInput(GPIO_PORTF_BASE, GPIO_PIN_4);
+    GPIOPadConfigSet(GPIO_PORTF_BASE, GPIO_PIN_4, GPIO_STRENGTH_2MA, GPIO_PIN_TYPE_STD_WPU);
     SysCtlDelay(SysCtlClockGet()/3u);DFPlayer_SetVolume(20);
-    Controls_Init();TargetNet_Init(milliseconds);
+    wifi_started_at = milliseconds;
+    TargetNet_Init(wifi_started_at);
+    /* Let the ESP finish its reboot before resetting and configuring the LCD.
+     * Still bring up the LCD if the ESP is absent or needs more retries. */
+    while (!WifiLink_ServerReady() && milliseconds - wifi_started_at < LCD_STARTUP_WAIT_MS)
+        TargetNet_Poll(milliseconds);
+    ST7735_Init();
+    small_text(0, 0, setup_states[TARGET_IDLE]);
+    UART_Send("[MCU] LCD WAIT SCREEN DRAWN\r\n");
     while(1) {
         TargetView v;
-        Controls_ResetSource reset_source;
         bool hit;
         uint32_t seconds_left, main_number;
         now = milliseconds;
-        TargetNet_Poll(now);
-        reset_source = Controls_Poll(now);
-        if (reset_source != CONTROLS_NONE) {
-            UART_Send(reset_source == CONTROLS_PD1 ? "[PD1] RESET REQUEST\r\n"
-                                                   : "[SW1] RESET REQUEST\r\n");
-            round_requested = true;
+        if (reset_button_pressed(now)) {
+            UART_Send("[MCU] PF4 PRESSED - ROUND RESTART\r\n");
+            TargetNet_ClearRound();
+            first_round_pending = true;
         }
-        if (round_requested && TargetNet_Start(0u, now))
-            round_requested = false;
+        TargetNet_Poll(now);
+        if (first_round_pending) {
+            TargetState state = TargetNet_View(now).state;
+            if (state == TARGET_RUNNING) {
+                first_round_pending = false;
+                UART_Send("[MCU] RESET ACK - ROUND START\r\n");
+            } else if (state == TARGET_IDLE || state == TARGET_FINISHED) {
+                (void)TargetNet_Start(0u, now);
+            }
+        }
         /* Always sample to rearm optical edge detector even outside a shot. */
         if (now - sensor_at >= 1u) {
             sensor_at = now;
@@ -207,7 +247,7 @@ int main(void)
             } else if (v.state == TARGET_FINISHED) {
                 small_text(0, 0, "FINAL SCORE");
                 small_text(1, 58, "");
-                small_text(2, 145, round_requested ? "WAIT FOR GUN" : "PRESS RESET");
+                small_text(2, 145, "PRESS RESET");
             } else {
                 small_text(0, 0, setup_states[v.state]);
                 small_text(1, 58, "");
