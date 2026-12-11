@@ -8,8 +8,8 @@
 // ADC0 依次读取 PB4、PB5、PD0、PE1、PE2、PE3
 
 void     Photoresistor_Init(void);       // 初始化 ADC
-uint32_t Photoresistor_Read(void);       // 读取 PB4，返回 0~4095
+uint32_t Photoresistor_Read(void);       // 返回 PB4 最近一次有效采样值
 uint32_t Photoresistor_GetThreshold(void); // 返回六路共用的固定阈值
-uint32_t Photoresistor_CountHits(void);   // 返回本轮新命中的路数（0~6）
+uint32_t Photoresistor_CountHits(void);  // 每毫秒调用，返回新触发的路数（0~6）
 
 #endif

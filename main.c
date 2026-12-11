@@ -21,6 +21,7 @@
 #define BADGE_SIZE 61
 #define LCD_STARTUP_WAIT_MS 6000u
 #define RESET_BUTTON_DEBOUNCE_MS 30u
+#define OPTICAL_EVENT_CAPACITY 16u
 
 /* Compose the wolf and arcs before writing the badge's display window. */
 static void DrawHitBadge(uint32_t stage)
@@ -114,7 +115,21 @@ static void DrawMainNumber(uint32_t score)
 }
 
 static volatile uint32_t milliseconds;
-static void tick(void) { milliseconds++; }
+/* SysTick writes timestamps. Only the main loop reads and retires them. */
+static volatile uint32_t optical_events[OPTICAL_EVENT_CAPACITY];
+static volatile unsigned optical_head, optical_tail;
+
+static void tick(void)
+{
+    uint32_t now = ++milliseconds;
+    if (Photoresistor_CountHits() != 0u) {
+        unsigned next = (optical_head + 1u) % OPTICAL_EVENT_CAPACITY;
+        if (next != optical_tail) {
+            optical_events[optical_head] = now - 1u;
+            optical_head = next;
+        }
+    }
+}
 
 static bool reset_button_pressed(uint32_t now)
 {
@@ -145,7 +160,7 @@ static void small_text(unsigned row,unsigned y,const char *text)
 }
 int main(void)
 {
-    uint32_t now, feedback_at=0, display_at=0, sensor_at=0;
+    uint32_t now, feedback_at=0, display_at=0;
     uint32_t wifi_started_at;
     uint32_t displayed_number = UINT32_MAX;
     uint16_t old_session = 0;
@@ -154,10 +169,11 @@ int main(void)
     char text[22];
     static const char *setup_states[]={"WAIT FOR GUN","CONNECTING GAME","WAIT GUN ACK"};
     SysCtlClockSet(SYSCTL_SYSDIV_5|SYSCTL_USE_PLL|SYSCTL_OSC_MAIN|SYSCTL_XTAL_16MHZ);
+    Photoresistor_Init();
     SysTickPeriodSet(SysCtlClockGet()/1000u);SysTickIntRegister(tick);SysTickIntEnable();SysTickEnable();IntMasterEnable();
     UART_Init();
     UART_Send("[MCU] TARGET BOOT\r\n");
-    Photoresistor_Init();DFPlayer_Init();
+    DFPlayer_Init();
     SysCtlPeripheralEnable(SYSCTL_PERIPH_GPIOF);
     while(!SysCtlPeripheralReady(SYSCTL_PERIPH_GPIOF)){}
     GPIOPinTypeGPIOOutput(GPIO_PORTF_BASE,GPIO_PIN_2);GPIOPinWrite(GPIO_PORTF_BASE,GPIO_PIN_2,0);
@@ -173,15 +189,26 @@ int main(void)
     ST7735_Init();
     small_text(0, 0, setup_states[TARGET_IDLE]);
     UART_Send("[MCU] LCD WAIT SCREEN DRAWN\r\n");
+    optical_tail = optical_head;
     while(1) {
         TargetView v;
         bool hit;
         uint32_t seconds_left, main_number;
-        now = milliseconds;
+        unsigned optical_end;
+        do {
+            now = milliseconds;
+            optical_end = optical_head;
+        } while (now != milliseconds);
         if (reset_button_pressed(now)) {
             UART_Send("[MCU] PF4 PRESSED - ROUND RESTART\r\n");
             TargetNet_ClearRound();
             first_round_pending = true;
+        }
+        /* Classify sampled hits before polling can close an expired window. */
+        while (optical_tail != optical_end) {
+            uint32_t observed_at = optical_events[optical_tail];
+            optical_tail = (optical_tail + 1u) % OPTICAL_EVENT_CAPACITY;
+            TargetNet_SensorHit(observed_at);
         }
         TargetNet_Poll(now);
         if (first_round_pending) {
@@ -192,12 +219,6 @@ int main(void)
             } else if (state == TARGET_IDLE || state == TARGET_FINISHED) {
                 (void)TargetNet_Start(0u, now);
             }
-        }
-        /* Always sample to rearm optical edge detector even outside a shot. */
-        if (now - sensor_at >= 1u) {
-            sensor_at = now;
-            if (Photoresistor_CountHits() != 0u)
-                TargetNet_SensorHit();
         }
         v=TargetNet_View(now);
         if (v.session != old_session) {

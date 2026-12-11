@@ -27,14 +27,7 @@ static const uint32_t sensor_channels[] = {
 static bool armed[SENSOR_COUNT];
 static uint32_t hit_count[SENSOR_COUNT];
 static uint32_t release_count[SENSOR_COUNT];
-
-static int32_t adc_read(uint32_t samples[ADC_FIFO_DEPTH])
-{
-    ADCIntClear(ADC0_BASE, ADC_SEQUENCE);
-    ADCProcessorTrigger(ADC0_BASE, ADC_SEQUENCE);
-    while (!ADCIntStatus(ADC0_BASE, ADC_SEQUENCE, false)) {}
-    return ADCSequenceDataGet(ADC0_BASE, ADC_SEQUENCE, samples);
-}
+static volatile uint32_t first_sample;
 
 void Photoresistor_Init(void)
 {
@@ -63,13 +56,15 @@ void Photoresistor_Init(void)
         hit_count[i] = 0;
         release_count[i] = 0;
     }
+    first_sample = 0;
     ADCSequenceEnable(ADC0_BASE, ADC_SEQUENCE);
+    ADCIntClear(ADC0_BASE, ADC_SEQUENCE);
+    ADCProcessorTrigger(ADC0_BASE, ADC_SEQUENCE);
 }
 
 uint32_t Photoresistor_Read(void)
 {
-    uint32_t samples[ADC_FIFO_DEPTH];
-    return adc_read(samples) > 0 ? samples[0] : 0u;
+    return first_sample;
 }
 
 uint32_t Photoresistor_GetThreshold(void)
@@ -82,9 +77,17 @@ uint32_t Photoresistor_CountHits(void)
     uint32_t samples[ADC_FIFO_DEPTH];
     uint32_t i;
     uint32_t hits = 0;
+    int32_t count;
 
-    if (adc_read(samples) != (int32_t)SENSOR_COUNT)
+    /* Read the previous conversion and start the next without waiting in SysTick. */
+    if (!ADCIntStatus(ADC0_BASE, ADC_SEQUENCE, false))
         return 0u;
+    count = ADCSequenceDataGet(ADC0_BASE, ADC_SEQUENCE, samples);
+    ADCIntClear(ADC0_BASE, ADC_SEQUENCE);
+    ADCProcessorTrigger(ADC0_BASE, ADC_SEQUENCE);
+    if (count != (int32_t)SENSOR_COUNT)
+        return 0u;
+    first_sample = samples[0];
     for (i = 0; i < SENSOR_COUNT; ++i) {
         if (samples[i] < HIT_THRESHOLD) {
             release_count[i] = 0;
